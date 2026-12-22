@@ -4,7 +4,7 @@ Claude plans and reviews. OpenCode writes the code. It uses the Claude Code and 
 
 ## Set up on Windows
 
-You need Git, Claude Code and OpenCode installed. Sign in once:
+You need Git, Claude Code and OpenCode installed (Codex too if you choose it). Sign in once:
 
     claude auth login
     opencode auth login
@@ -26,6 +26,10 @@ Or, with Rust installed, build it from this folder:
 Add a project (a git repository), describe a change and press Enter. Approve the plan, watch the four stages run, read
 the changes, then publish if you want. "Agents and skills" sets each stage's model and skills. It shares its settings,
 skills and project memory with the command line.
+
+When a new version is out, the sidebar shows "Update to v…". It lists what changed, and "Update now" downloads the
+installer, checks it against the release's checksum and starts it. The app asks GitHub for new releases when it starts
+and every six hours, and sends nothing about you.
 
 A run cannot be cancelled yet, and closing the window does not stop an agent that is already working.
 
@@ -58,6 +62,15 @@ After a passing run, if the repository has an `origin` remote, PlanForge asks be
 asks again before it pushes the run's branch. It opens the pull request with the GitHub CLI (`gh`) if you have it.
 It never merges.
 
+### Codex instead
+
+Any stage can run on OpenAI's Codex CLI. Install it, run `codex login`, then pick it under "Agents and skills" or:
+
+    planforge agent review codex
+    planforge agent work codex
+
+Plan, review and publish run in Codex's read-only sandbox, and work in its workspace-write sandbox.
+
 ### A model for each stage
 
     planforge model plan opus
@@ -86,7 +99,7 @@ Project memory is stored in `%APPDATA%\PlanForge`. `planforge memory` shows it.
 
 ## Release
 
-Raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and merge to `main`. The Release workflow
+Add a section to `CHANGELOG.md`, raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and merge to `main`. The Release workflow
 tests, builds and publishes `v<version>` with the Windows exe. A version that is already released is skipped.
 
 ## Build the desktop app

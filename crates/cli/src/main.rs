@@ -5,13 +5,15 @@ use board::Board;
 use clap::{Parser, Subcommand, ValueEnum};
 use planforge_core::{
     claude::Claude,
+    clis::Clis,
+    codex::Codex,
     git, locate,
     memory::{self, Memory},
     opencode::OpenCode,
     pipeline::{Finished, Pipeline},
     publish::{self, Published},
     skills,
-    stage::{Agent, Agents, Settings, Stage},
+    stage::{Agent, Agents, Cli, Settings, Stage},
     usage::Usage,
 };
 use std::io::{self, Write};
@@ -41,16 +43,16 @@ enum Cmd {
         /// Command that must pass after every task, such as "cargo test"
         #[arg(long)]
         test: Option<String>,
-        /// Claude model for this run's plan, such as opus or sonnet
+        /// Model for this run's plan, such as opus or sonnet
         #[arg(long)]
         planner: Option<String>,
-        /// OpenCode model for this run's work, as provider/model
+        /// Model for this run's work, as provider/model for OpenCode
         #[arg(long)]
         coder: Option<String>,
-        /// Claude model for this run's review
+        /// Model for this run's review
         #[arg(long)]
         reviewer: Option<String>,
-        /// Claude model that writes this run's pull request
+        /// Model that writes this run's pull request
         #[arg(long)]
         publisher: Option<String>,
         /// Time limit in minutes for each agent call
@@ -59,10 +61,12 @@ enum Cmd {
     },
     /// Show where this project's memory is and what it holds
     Memory,
+    /// Choose which CLI runs a stage: claude, opencode or codex
+    Agent { stage: StageName, cli: CliName },
     /// Show or choose the model for each stage
     Model {
         stage: Option<StageName>,
-        /// Claude model such as opus, or provider/model for the work stage
+        /// A name the stage's CLI knows, such as opus, or provider/model for OpenCode
         name: Option<String>,
         /// Go back to the CLI's default
         #[arg(long, requires = "stage", conflicts_with = "name")]
@@ -81,6 +85,24 @@ enum SkillCmd {
     List,
     /// Remove one skill by name
     Remove { stage: Target, name: String },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliName {
+    Claude,
+    #[value(name = "opencode")]
+    OpenCode,
+    Codex,
+}
+
+impl From<CliName> for Cli {
+    fn from(name: CliName) -> Self {
+        match name {
+            CliName::Claude => Cli::Claude,
+            CliName::OpenCode => Cli::OpenCode,
+            CliName::Codex => Cli::Codex,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -133,6 +155,13 @@ fn main() -> Result<()> {
             println!("{}\n\n{}", memory.dir.display(), memory.as_prompt()?);
             Ok(())
         }
+        Cmd::Agent { stage, cli } => {
+            let data = memory::data_dir();
+            let mut settings = Settings::load(&data)?;
+            settings.set_cli(stage.into(), cli.into())?;
+            settings.save(&data)?;
+            model(None, None, false)
+        }
         Cmd::Model { stage, name, reset } => model(stage.map(Stage::from), name, reset),
         Cmd::Skill(command) => skill(command),
         Cmd::Run {
@@ -146,17 +175,6 @@ fn main() -> Result<()> {
             timeout,
         } => {
             let timeout = Duration::from_secs(timeout * 60);
-            let claude = Claude {
-                binary: locate::claude()?,
-                timeout,
-            };
-            let opencode = OpenCode {
-                binary: locate::opencode()?,
-                timeout,
-            };
-            if !claude.signed_in()? {
-                bail!("Claude Code is not signed in. Run `claude auth login` first.");
-            }
             let repo = git::root(&args.project)?;
             let data = memory::data_dir();
             let memory = Memory::open(&data, &repo)?;
@@ -171,13 +189,13 @@ fn main() -> Result<()> {
                     agent.model = chosen;
                 }
             }
+            let clis = Clis::connect(&agents, timeout)?;
             let board = Board::new(
                 [&agents.plan, &agents.work, &agents.review, &agents.publish].map(label),
             );
             let on_event = |event| board.event(event);
             let pipeline = Pipeline {
-                claude,
-                opencode,
+                clis,
                 agents,
                 repo,
                 data,
@@ -223,8 +241,15 @@ fn main() -> Result<()> {
             });
             let used = pipeline.usage.get();
             println!();
-            print_usage("Claude", used.claude);
-            print_usage("OpenCode", used.opencode);
+            for (name, used) in [
+                ("Claude", used.claude),
+                ("OpenCode", used.opencode),
+                ("Codex", used.codex),
+            ] {
+                if used.calls > 0 {
+                    print_usage(name, used);
+                }
+            }
             println!("Run records: {}", memory.dir.join("runs").display());
             outcome
         }
@@ -263,9 +288,13 @@ fn offer_publish(pipeline: &Pipeline, board: &Board, goal: &str, done: &Finished
 
 /// What the live view shows beside a stage name.
 fn label(agent: &Agent) -> String {
-    let model = agent.model.as_deref().unwrap_or("default model");
+    let model = format!(
+        "{} {}",
+        agent.cli.name(),
+        agent.model.as_deref().unwrap_or("default")
+    );
     match agent.skills.as_ref().map_or(0, |s| s.names.len()) {
-        0 => model.to_owned(),
+        0 => model,
         1 => format!("{model}, 1 skill"),
         n => format!("{model}, {n} skills"),
     }
@@ -284,7 +313,7 @@ fn model(stage: Option<Stage>, name: Option<String>, reset: bool) -> Result<()> 
         println!(
             "{:<8} {:<9} {}",
             stage.name(),
-            stage.cli(),
+            settings.cli(stage).name(),
             settings
                 .models
                 .get(&stage)
@@ -317,42 +346,42 @@ fn skill(command: SkillCmd) -> Result<()> {
     Ok(())
 }
 
+/// Checks every CLI. Only one that a stage uses has to work.
 fn doctor() -> Result<()> {
-    let mut ok = true;
+    let settings = Settings::load(&memory::data_dir())?;
+    let used = |cli| Stage::ALL.iter().any(|&stage| settings.cli(stage) == cli);
     let timeout = Duration::from_secs(30);
-    match locate::claude() {
-        Ok(binary) => {
-            println!("claude    {}", binary.display());
-            let signed_in = Claude { binary, timeout }.signed_in()?;
-            ok &= signed_in;
-            println!(
-                "          {}",
-                if signed_in {
-                    "signed in"
-                } else {
-                    "run: claude auth login"
-                }
-            );
-        }
+    let mut ok = true;
+    let mut report = |cli: Cli, name: &str, check: Result<String>| match check {
+        Ok(text) => println!("{name:<9} {text}"),
         Err(error) => {
-            ok = false;
-            println!("claude    {error}");
+            ok &= !used(cli);
+            let unused = if used(cli) { "" } else { " (not used)" };
+            println!("{name:<9} {error:#}{unused}");
         }
-    }
-    match locate::opencode() {
-        Ok(binary) => {
-            println!("opencode  {}", binary.display());
-            println!(
-                "          version {}",
-                OpenCode { binary, timeout }.version()?
-            );
-            println!("          check your login with: opencode auth list");
+    };
+    let claude = locate::claude().and_then(|binary| {
+        if !(Claude { binary, timeout }).signed_in()? {
+            bail!("run: claude auth login");
         }
-        Err(error) => {
-            ok = false;
-            println!("opencode  {error}");
+        Ok("signed in".to_owned())
+    });
+    report(Cli::Claude, "claude", claude);
+    let opencode = locate::opencode().and_then(|binary| {
+        let version = OpenCode { binary, timeout }.version()?;
+        Ok(format!(
+            "version {version}; check your login with: opencode auth list"
+        ))
+    });
+    report(Cli::OpenCode, "opencode", opencode);
+    let codex = locate::codex().and_then(|binary| {
+        let codex = Codex { binary, timeout };
+        if !codex.signed_in()? {
+            bail!("run: codex login");
         }
-    }
+        Ok(format!("{}, signed in", codex.version()?))
+    });
+    report(Cli::Codex, "codex", codex);
     if !ok {
         bail!("setup is not finished");
     }

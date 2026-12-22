@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
-import { api, type Check, type Stage, type StageName } from "./api";
+import { api, CLI_NAMES, type Check, type Cli, type Stage, type StageName } from "./api";
 import { STAGES } from "./steps";
 
 const ABOUT: Record<StageName, string> = {
@@ -9,17 +9,15 @@ const ABOUT: Record<StageName, string> = {
   review: "Checks each diff and suggests lessons.",
   publish: "Writes the pull request.",
 };
-const CLAUDE_MODELS = ["opus", "sonnet", "haiku"];
+const CLIS: Cli[] = ["claude", "opencode", "codex"];
 
 type Props = { stages: Stage[]; onStages: (stages: Stage[]) => void };
 
 export function Settings({ stages, onStages }: Props) {
-  const [models, setModels] = useState<string[]>([]);
-  const [checks, setChecks] = useState<{ claude: Check; opencode: Check } | null>(null);
+  const [checks, setChecks] = useState<Record<Cli, Check> | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api.workModels().then(setModels, () => {});
     api.doctor().then(setChecks, (e) => setError(String(e)));
   }, []);
 
@@ -38,21 +36,21 @@ export function Settings({ stages, onStages }: Props) {
         <div className="timeline">
           {checks && (
             <div className="card checks">
-              {(["claude", "opencode"] as const).map((name) => (
+              {CLIS.map((name) => (
                 <span key={name}>
                   <span className={`dot ${checks[name].ok ? "passed" : "failed"}`} />
-                  <b>{name === "claude" ? "Claude Code" : "OpenCode"}</b> {checks[name].text}
+                  <b>{CLI_NAMES[name]}</b> {checks[name].text}
                 </span>
               ))}
             </div>
           )}
           {error && <p className="error">{error}</p>}
           {stages.map((s) => (
-            <StageCard key={s.stage} stage={s} models={s.stage === "work" ? models : CLAUDE_MODELS} change={change} />
+            <StageCard key={s.stage} stage={s} change={change} />
           ))}
           <p className="muted">
             Every agent uses all the skills installed for its stage, plus those you installed in Claude Code or
-            OpenCode yourself. Read a skill before you install it: a work skill can make OpenCode run commands.
+            OpenCode yourself. Read a skill before you install it: a work skill can make the work agent run commands.
           </p>
         </div>
       </div>
@@ -60,9 +58,15 @@ export function Settings({ stages, onStages }: Props) {
   );
 }
 
-type CardProps = { stage: Stage; models: string[]; change: (work: Promise<Stage[]>) => Promise<void> };
+type CardProps = { stage: Stage; change: (work: Promise<Stage[]>) => Promise<void> };
 
-function StageCard({ stage, models, change }: CardProps) {
+function StageCard({ stage, change }: CardProps) {
+  const [models, setModels] = useState<string[]>([]);
+  useEffect(() => {
+    setModels([]);
+    // A CLI that is not installed just has no suggestions.
+    api.models(stage.cli).then(setModels, () => {});
+  }, [stage.cli]);
   const [model, setModel] = useState(stage.model ?? "");
   const [source, setSource] = useState("");
   useEffect(() => setModel(stage.model ?? ""), [stage.model]);
@@ -76,16 +80,30 @@ function StageCard({ stage, models, change }: CardProps) {
   return (
     <div className="card stage">
       <h3>
-        {stage.stage[0].toUpperCase() + stage.stage.slice(1)} <span className="muted">{stage.cli}</span>
+        {stage.stage[0].toUpperCase() + stage.stage.slice(1)}
       </h3>
       <p className="muted">{ABOUT[stage.stage]}</p>
+      <label>
+        Agent
+        <select
+          className="field"
+          value={stage.cli}
+          onChange={(e) => change(api.setCli(stage.stage, e.target.value as Cli))}
+        >
+          {stage.choices.map((cli) => (
+            <option key={cli} value={cli}>
+              {CLI_NAMES[cli]}
+            </option>
+          ))}
+        </select>
+      </label>
       <label>
         Model
         <input
           className="field"
           list={list}
           value={model}
-          placeholder={stage.cli === "OpenCode" ? "default (provider/model)" : "default"}
+          placeholder={stage.cli === "opencode" ? "default (provider/model)" : "default"}
           onChange={(e) => setModel(e.target.value)}
           onBlur={() => model !== (stage.model ?? "") && change(api.setModel(stage.stage, model || null))}
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}

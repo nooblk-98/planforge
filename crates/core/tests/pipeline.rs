@@ -2,13 +2,15 @@
 #![cfg(unix)]
 use planforge_core::{
     claude::Claude,
+    clis::Clis,
+    codex::Codex,
     git as repo_git,
     memory::Memory,
     opencode::OpenCode,
     pipeline::*,
     publish::{self, Published},
     skills,
-    stage::{Agent, Agents, Stage},
+    stage::{Agent, Agents, Cli, Settings, Stage},
 };
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -100,13 +102,16 @@ fn run_with_setup(
             .push(name.split([' ', '{']).next().unwrap().to_owned());
     };
     let pipeline = Pipeline {
-        claude: Claude {
-            binary: script(bin, "claude", CLAUDE),
-            timeout,
-        },
-        opencode: OpenCode {
-            binary: script(bin, "opencode", opencode),
-            timeout,
+        clis: Clis {
+            claude: Some(Claude {
+                binary: script(bin, "claude", CLAUDE),
+                timeout,
+            }),
+            opencode: Some(OpenCode {
+                binary: script(bin, "opencode", opencode),
+                timeout,
+            }),
+            codex: None,
         },
         agents: Agents::default(),
         repo: setup.repo.clone(),
@@ -283,25 +288,29 @@ fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
         "case \"$prompt\" in\n  \"Write the pull\"*) say '{\"title\":\"Add hello\",\"body\":\"b\"}' ;;",
     );
     let agent = |model: &str, stage| Agent {
+        cli: Agent::new(stage).cli,
         model: Some(model.into()),
         skills: skills::installed(&data, stage).unwrap(),
     };
     let memory = Memory::open(&data, &s.repo).unwrap();
     let pipeline = Pipeline {
-        claude: Claude {
-            binary: script(bin, "claude", &format!("{record_call}{claude}")),
-            timeout: Duration::from_secs(20),
-        },
-        opencode: OpenCode {
-            binary: script(
-                bin,
-                "opencode",
-                &format!(
-                    "{record_call}cat >> {}\necho hello > hello.txt",
-                    log.display()
+        clis: Clis {
+            claude: Some(Claude {
+                binary: script(bin, "claude", &format!("{record_call}{claude}")),
+                timeout: Duration::from_secs(20),
+            }),
+            opencode: Some(OpenCode {
+                binary: script(
+                    bin,
+                    "opencode",
+                    &format!(
+                        "{record_call}cat >> {}\necho hello > hello.txt",
+                        log.display()
+                    ),
                 ),
-            ),
-            timeout: Duration::from_secs(20),
+                timeout: Duration::from_secs(20),
+            }),
+            codex: None,
         },
         agents: Agents {
             plan: agent("planner", Stage::Plan),
@@ -346,4 +355,71 @@ fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
     assert!(matches!(published, Published::PushedOnly(_)));
     let heads = git(&origin, &["for-each-ref", "--format=%(refname)"]);
     assert_eq!(heads.trim(), format!("refs/heads/{}", done.branch));
+}
+
+/// Answers each stage by the opening words of its prompt, in Codex's JSON lines.
+const CODEX: &str = r#"
+prompt=$(cat)
+printf '%s\n' "$*" "$prompt" "key=$OPENAI_API_KEY" >> "$(dirname "$0")/log"
+say() { printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n' "$1"; echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":3}}'; }
+case "$prompt" in
+  "Plan this"*) say '{\"summary\":\"s\",\"tasks\":[{\"title\":\"Add hello\",\"instructions\":\"i\",\"acceptance\":[]}]}' ;;
+  "Review this"*) say '{\"approved\":true,\"feedback\":\"\"}' ;;
+  *) echo hello > hello.txt; say done ;;
+esac
+"#;
+
+#[test]
+fn codex_can_run_every_stage() {
+    let s = setup();
+    let bin = s.dir.path();
+    let data = bin.join("data");
+    let mut settings = Settings::default();
+    for stage in Stage::ALL {
+        settings.set_cli(stage, Cli::Codex).unwrap();
+    }
+    assert!(settings.set_cli(Stage::Work, Cli::Claude).is_err());
+    settings.save(&data).unwrap();
+
+    let source = bin.join("source");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(
+        source.join("SKILL.md"),
+        "---\nname: tdd\ndescription: Test first\n---\n",
+    )
+    .unwrap();
+    skills::add(&data, &[Stage::Review], source.to_str().unwrap()).unwrap();
+
+    let memory = Memory::open(&data, &s.repo).unwrap();
+    let pipeline = Pipeline {
+        clis: Clis {
+            codex: Some(Codex {
+                binary: script(bin, "codex", CODEX),
+                timeout: Duration::from_secs(20),
+            }),
+            ..Clis::default()
+        },
+        agents: Agents::load(&data).unwrap(),
+        repo: s.repo.clone(),
+        data,
+        memory: &memory,
+        setup_command: None,
+        test_command: None,
+        on_event: &|_| {},
+        usage: Default::default(),
+    };
+    let plan = pipeline.plan("say hello").unwrap();
+    pipeline.execute("say hello", &plan).unwrap();
+
+    let calls = fs::read_to_string(bin.join("log")).unwrap();
+    assert_eq!(calls.matches("--sandbox read-only").count(), 2);
+    assert_eq!(calls.matches("--sandbox workspace-write").count(), 1);
+    assert!(calls.contains("skills/tdd/SKILL.md"));
+    let record = record(&s);
+    assert_eq!(record["clis"]["work"], "codex");
+    assert_eq!(
+        record["usage"]["codex"],
+        json!({"calls":3,"input_tokens":18,"output_tokens":9,"cache_read_tokens":12,
+            "cache_write_tokens":0,"cost_usd":0.0})
+    );
 }

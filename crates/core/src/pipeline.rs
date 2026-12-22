@@ -1,15 +1,14 @@
 //! The loop: plan, code, test, review, commit, learn.
 use crate::{
-    claude::Claude,
+    clis::Clis,
     git,
     memory::Memory,
-    opencode::OpenCode,
     process,
     publish::Draft,
-    stage::{Agent, Agents},
+    stage::{Agent, Agents, Cli},
     usage::Totals,
 };
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::Cell;
@@ -18,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_RETRIES: u32 = 2;
+const MISSING: &str = "the CLI for this stage is not set up";
 const MAX_DIFF_CHARS: usize = 150_000;
 /// For each run of the user's setup or test command.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(900);
@@ -90,9 +90,8 @@ impl Finished {
 }
 
 pub struct Pipeline<'a> {
-    pub claude: Claude,
-    pub opencode: OpenCode,
-    /// The model and skills for each stage.
+    pub clis: Clis,
+    /// The CLI, model and skills for each stage.
     pub agents: Agents,
     pub repo: PathBuf,
     pub data: PathBuf,
@@ -145,6 +144,12 @@ impl Pipeline<'_> {
             "goal": goal,
             "branch": branch,
             "plan": plan,
+            "clis": {
+                "plan": self.agents.plan.cli,
+                "work": self.agents.work.cli,
+                "review": self.agents.review.cli,
+                "publish": self.agents.publish.cli,
+            },
             "models": {
                 "plan": self.agents.plan.model,
                 "work": self.agents.work.model,
@@ -296,6 +301,7 @@ impl Pipeline<'_> {
         )
     }
 
+    /// Runs a read-only stage on whichever CLI it was given.
     fn ask<T: DeserializeOwned>(
         &self,
         dir: &Path,
@@ -305,9 +311,28 @@ impl Pipeline<'_> {
     ) -> Result<T> {
         let prompt = with_skills(prompt, agent);
         let mut totals = self.usage.get();
-        let answer = self
-            .claude
-            .ask(dir, agent, &prompt, schema, &mut totals.claude);
+        let answer = match agent.cli {
+            Cli::Claude => {
+                let claude = self.clis.claude.as_ref().context(MISSING)?;
+                claude.ask(dir, agent, &prompt, schema, &mut totals.claude)
+            }
+            Cli::Codex => {
+                let codex = self.clis.codex.as_ref().context(MISSING)?;
+                codex
+                    .ask(
+                        dir,
+                        agent.model.as_deref(),
+                        &prompt,
+                        schema,
+                        &mut totals.codex,
+                    )
+                    .and_then(|text| {
+                        serde_json::from_str(&text)
+                            .context("Codex did not return a structured answer")
+                    })
+            }
+            Cli::OpenCode => Err(anyhow::anyhow!("OpenCode only runs the work stage")),
+        };
         self.usage.set(totals);
         answer
     }
@@ -316,9 +341,17 @@ impl Pipeline<'_> {
         let agent = &self.agents.work;
         let prompt = with_skills(prompt, agent);
         let mut totals = self.usage.get();
-        let answer = self
-            .opencode
-            .code(dir, agent, &prompt, &mut totals.opencode);
+        let answer = match agent.cli {
+            Cli::OpenCode => {
+                let opencode = self.clis.opencode.as_ref().context(MISSING)?;
+                opencode.code(dir, agent, &prompt, &mut totals.opencode)
+            }
+            Cli::Codex => {
+                let codex = self.clis.codex.as_ref().context(MISSING)?;
+                codex.code(dir, agent.model.as_deref(), &prompt, &mut totals.codex)
+            }
+            Cli::Claude => Err(anyhow::anyhow!("Claude does not edit files")),
+        };
         self.usage.set(totals);
         answer
     }
@@ -404,10 +437,21 @@ impl Pipeline<'_> {
     }
 }
 
-/// Both CLIs load a skill only when the model asks, so name them in the prompt.
+/// A CLI loads a skill only when the model asks, so name them in the prompt.
 /// It goes last: the opening words say which step this is.
 fn with_skills(mut prompt: String, agent: &Agent) -> String {
-    if let Some(skills) = &agent.skills {
+    let Some(skills) = &agent.skills else {
+        return prompt;
+    };
+    if agent.cli == Cli::Codex {
+        // Codex has no setting for another skills folder, so it reads the files itself.
+        prompt +=
+            "\n\n# Skills\nRead each of these skill files and follow it wherever it applies:\n";
+        for name in &skills.names {
+            let file = skills.skills_dir().join(name).join("SKILL.md");
+            prompt += &format!("- {}\n", file.display());
+        }
+    } else {
         prompt += &format!(
             "\n\n# Skills\nThese skills are installed for this step: {}. Load each one with your skill \
              tool and follow it wherever it applies.\n",

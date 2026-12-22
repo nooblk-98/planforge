@@ -8,6 +8,9 @@ planforge-core = { path = "../core" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
+# Trusts what Windows trusts, so it also works behind a company or antivirus proxy.
+ureq = { version = "3", features = ["platform-verifier"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 

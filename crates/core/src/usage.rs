@@ -17,4 +17,5 @@ pub struct Usage {
 pub struct Totals {
     pub claude: Usage,
     pub opencode: Usage,
+    pub codex: Usage,
 }

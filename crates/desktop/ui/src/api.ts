@@ -2,7 +2,16 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type StageName = "plan" | "work" | "review" | "publish";
 
-export type Stage = { stage: StageName; cli: string; model: string | null; skills: string[] };
+export type Cli = "claude" | "opencode" | "codex";
+export const CLI_NAMES: Record<Cli, string> = { claude: "Claude", opencode: "OpenCode", codex: "Codex" };
+
+export type Stage = {
+  stage: StageName;
+  cli: Cli;
+  choices: Cli[];
+  model: string | null;
+  skills: string[];
+};
 export type Task = { title: string; instructions: string; acceptance: string[] };
 export type Plan = { summary: string; tasks: Task[] };
 export type Draft = { title: string; body: string };
@@ -26,10 +35,11 @@ export type Result = {
   lessons: string[];
   diff: string;
   canPublish: boolean;
-  usage: { claude: Usage; opencode: Usage };
+  usage: { claude: Usage; opencode: Usage; codex: Usage };
 };
 
 export type Check = { ok: boolean; text: string };
+export type Update = { version: string; changelog: string };
 
 export const api = {
   plan: (path: string, goal: string, test: string, setup: string) =>
@@ -45,6 +55,10 @@ export const api = {
   setModel: (stage: StageName, model: string | null) => invoke<Stage[]>("set_model", { stage, model }),
   addSkill: (stages: StageName[], source: string) => invoke<Stage[]>("add_skill", { stages, source }),
   removeSkill: (stage: StageName, name: string) => invoke<Stage[]>("remove_skill", { stage, name }),
-  workModels: () => invoke<string[]>("work_models"),
-  doctor: () => invoke<{ claude: Check; opencode: Check }>("doctor"),
+  checkUpdate: () => invoke<Update | null>("check_update"),
+  updateNow: () => invoke<void>("update_now"),
+  version: () => invoke<string>("app_version"),
+  setCli: (stage: StageName, cli: Cli) => invoke<Stage[]>("set_cli", { stage, cli }),
+  models: (cli: Cli) => invoke<string[]>("models", { cli }),
+  doctor: () => invoke<Record<Cli, Check>>("doctor"),
 };

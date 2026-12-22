@@ -27,6 +27,17 @@ pub fn opencode() -> Result<PathBuf> {
     )
 }
 
+pub fn codex() -> Result<PathBuf> {
+    find(
+        "codex",
+        "PLANFORGE_CODEX",
+        &[
+            "node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+            "node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+        ],
+    )
+}
+
 fn find(name: &str, override_var: &str, npm_entries: &[&str]) -> Result<PathBuf> {
     if let Some(path) = env::var_os(override_var) {
         let path = PathBuf::from(path);
