@@ -1,12 +1,12 @@
 //! What the planner is told besides the message: the conversation so far and attached files.
 use anyhow::{bail, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
 
 /// An earlier message that was answered without changing anything.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Turn {
     pub message: String,
     pub reply: String,

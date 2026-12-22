@@ -6,7 +6,8 @@ What the owner has asked PlanForge to do or be. Add each new ask here, and check
 - A CLI and a Windows desktop app over the same engine. Public repository.
 - The interface follows T3 Code and other open-source coding desktop apps, with PlanForge's own name and branding.
 - In-app updater that shows the changelog. A version bump builds and releases the Windows files by itself.
-- The app shows each CLI's sign-in status, and in the right panel how much of each subscription is used.
+- The app shows each CLI's sign-in status, and in the right panel how much of each subscription is used (OpenCode
+Go too). It starts folded.
 
 ## Stages
 - Plan, Work, Review, Test, Publish. Each has its own CLI (Claude, OpenCode or Codex), model (from the CLI's own
@@ -22,7 +23,8 @@ What the owner has asked PlanForge to do or be. Add each new ask here, and check
 - Work lands on the branch that is checked out, like the Claude desktop app. A new branch is made only for a pull
   request. The branch is shown under the composer and can be switched there.
 - Any folder, with or without git. Never set git up in the home folder, Documents or a system folder.
-- Follow-ups stay in the same chat, in the order things happened. Long messages fold behind an expand button.
+- Follow-ups stay in the same chat, in the order things happened; only New starts another, and the sidebar lists
+  chats. Long messages fold behind an expand button.
 - Every read, edit and command shows while it happens, and so do file changes with their diffs.
 - Attach files, `@` names a file, drag and drop, open the folder.
 - The right panel holds stage progress, file changes, Merge, Run app, See changes, Commit and Open folder. The chat

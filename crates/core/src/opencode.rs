@@ -134,6 +134,29 @@ impl OpenCode {
     }
 }
 
+/// The OpenCode Go key, from where OpenCode itself keeps it. Read only when the user asked
+/// to see the plan's usage.
+pub fn go_key() -> Option<String> {
+    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let stored = var("OPENCODE_AUTH_CONTENT").or_else(|| {
+        let data = var("XDG_DATA_HOME").map(PathBuf::from).or_else(|| {
+            let home = var("HOME").or_else(|| var("USERPROFILE"))?;
+            Some(Path::new(&home).join(".local/share"))
+        })?;
+        std::fs::read_to_string(data.join("opencode").join("auth.json")).ok()
+    });
+    stored
+        .and_then(|text| stored_go_key(&text))
+        .or_else(|| var("OPENCODE_API_KEY"))
+}
+
+fn stored_go_key(auth: &str) -> Option<String> {
+    let auth: Value = serde_json::from_str(auth).ok()?;
+    let go = &auth["opencode-go"];
+    let key = go["key"].as_str()?.trim();
+    (go["type"] == "api" && !key.is_empty()).then(|| key.to_owned())
+}
+
 /// `opencode models --verbose` prints each `provider/model` followed by its details
 /// as indented JSON, whose `variants` are the reasoning efforts.
 fn parse_models(text: &str) -> Vec<Model> {
@@ -287,6 +310,17 @@ mod tests {
         assert_eq!(models[0].efforts, ["low", "max"]);
         assert_eq!(models[1].id, "opencode-go/b");
         assert!(models[1].efforts.is_empty());
+    }
+
+    #[test]
+    fn takes_only_the_go_key() {
+        let auth =
+            r#"{"openai":{"type":"api","key":"no"},"opencode-go":{"type":"api","key":" sk-go "}}"#;
+        assert_eq!(stored_go_key(auth).as_deref(), Some("sk-go"));
+        assert_eq!(
+            stored_go_key(r#"{"openai":{"type":"api","key":"no"}}"#),
+            None
+        );
     }
 
     #[test]

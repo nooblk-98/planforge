@@ -6,6 +6,7 @@ import { useStatuses } from "./agents";
 import {
   api,
   type Approval,
+  type Chat,
   type PastRun,
   type Permission,
   type Project,
@@ -39,6 +40,18 @@ function replyOf({ plan, result }: Session) {
   const files = parseDiff(result.diff).map((f) => f.name);
   return `Done: ${plan.summary}\nChanged: ${files.join(", ")}`;
 }
+
+const branchesOf = ({ branches, result }: Session) => [...new Set([...branches, ...(result ? [result.branch] : [])])];
+
+/** A saved chat as it is put back on screen. */
+const chatSession = (path: string, chat: Chat): Session => ({
+  path,
+  chat: chat.id,
+  branches: chat.branches,
+  goal: "",
+  history: chat.turns,
+  files: [],
+});
 
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -152,13 +165,14 @@ export function App() {
     files: string[],
     history: Turn[],
     followUp: boolean,
+    chat: { chat: string; branches: string[] },
     pending?: string,
   ) => {
     tasks.current = 0;
     setSteps(freshSteps());
     setFeed([]);
     setChanged("");
-    const asked = { path: project.path, goal, history, files, pending };
+    const asked = { path: project.path, goal, history, files, pending, ...chat };
     setSession(asked);
     setPast(null);
     setChanges(false);
@@ -243,6 +257,30 @@ export function App() {
     setPage("thread");
     setComposing(true);
   };
+  const openChat = (path: string, chat: Chat) => {
+    setSelected(path);
+    setPast(null);
+    setPage("thread");
+    if (session?.chat !== chat.id || session?.path !== path) {
+      // The step on screen writes into its own chat until it ends.
+      if (busy) return setError("Wait for this step to finish, or press Stop, before opening another chat.");
+      setSession(chatSession(path, chat));
+      setSteps(freshSteps());
+      setFeed([]);
+      setChanged("");
+    }
+    setComposing(false);
+  };
+
+  // Every message is kept with its chat.
+  useEffect(() => {
+    if (!session?.goal) return;
+    const turns = [...session.history, { message: session.goal, reply: replyOf(session) }];
+    api
+      .saveChat(session.path, { id: session.chat, turns, branches: branchesOf(session) })
+      .then(refresh)
+      .catch((e) => setError(String(e)));
+  }, [session?.chat, session?.goal, session?.plan, session?.result]);
   const openSettings = () => setPage("settings");
 
   const add = async (path: string, setUp: boolean) => {
@@ -328,6 +366,7 @@ export function App() {
             openRun(path, run);
           }}
           onUpdate={() => setUpdating(true)}
+          onChat={openChat}
           onChanged={() => void refresh().catch((e) => setError(String(e)))}
           onError={setError}
           onNewIn={(path) => {
@@ -339,6 +378,11 @@ export function App() {
             setComposing(true);
           }}
           onDeleted={(branch) => setPast((current) => (current?.branch === branch ? null : current))}
+          onChatDeleted={(id) => {
+            if (session?.chat !== id) return;
+            setSession(null);
+            setComposing(true);
+          }}
         />
       )}
 
@@ -456,7 +500,8 @@ export function App() {
                       project.setup,
                       live.files,
                       live.history,
-                      true,
+                      !!live.pending,
+                      { chat: live.chat, branches: live.branches },
                       live.pending,
                     )
                   }
@@ -502,12 +547,27 @@ export function App() {
             onAddProject={addProject}
             onSwitched={readInfo}
             onPlan={(p, goal, test, setup, files) => {
-              // A message in an open chat carries the conversation on, runs included.
-              const chat = live && p.path === live.path ? live : null;
-              const history = chat ? [...chat.history, { message: chat.goal, reply: replyOf(chat) }] : [];
+              // A message carries on the chat that is open, or the one a past run belongs to.
+              // Only New starts another.
+              let chat = live && p.path === live.path ? live : null;
+              if (past && p.path === selected) {
+                const owner = p.chats.find((c) => c.branches.includes(past.branch));
+                chat = owner
+                  ? chatSession(p.path, owner)
+                  : chatSession(p.path, {
+                      id: past.branch.split("/")[1] ?? String(Date.now()),
+                      turns: [{ message: past.goal, reply: past.plan.summary }],
+                      branches: [past.branch],
+                    });
+              }
+              const history = chat
+                ? [...chat.history, ...(chat.goal ? [{ message: chat.goal, reply: replyOf(chat) }] : [])]
+                : [];
               const last = chat?.result?.branch ?? chat?.pending;
+              const pending = last && applied.includes(last) ? undefined : last;
+              const same = { chat: chat?.chat ?? String(Date.now()), branches: chat ? branchesOf(chat) : [] };
               setComposing(false);
-              startPlan(p, goal, test, setup, files, history, !!chat, last && applied.includes(last) ? undefined : last);
+              startPlan(p, goal, test, setup, files, history, !!pending, same, pending);
             }}
           />
         )}
@@ -532,7 +592,7 @@ export function App() {
       )}
       {page === "thread" && project && panel && !(changes && diff) && !(preview && started?.path === project.path) && (
         <RunPanel
-          steps={live ? steps : null}
+          steps={live?.goal ? steps : null}
           stages={stages}
           statuses={statuses}
           busy={busy}
@@ -557,6 +617,7 @@ export function App() {
                 busy={busy}
                 applied={applied}
                 current={info?.branch ?? null}
+                plain={!!info?.plain}
                 onSession={setSession}
                 onAct={act}
               />

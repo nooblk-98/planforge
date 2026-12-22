@@ -9,6 +9,8 @@ export type Limits = {
   plan: string | null;
   windows: { label: string; used_percent: number; resets_at: number | string | null }[];
   spent: [string, string][];
+  can_allow: boolean;
+  problem: string | null;
 };
 
 export type Presets = { saved: string[]; builtIn: string[]; active: string | null };
@@ -64,7 +66,17 @@ export type ProjectInfo = {
   changes: number;
 };
 
-export type Project = { path: string; name?: string | null; run?: string | null; test: string; setup: string; runs: PastRun[] };
+/** One conversation: every message in it, and the runs they led to. */
+export type Chat = { id: string; title?: string | null; turns: Turn[]; branches: string[] };
+export type Project = {
+  path: string;
+  name?: string | null;
+  run?: string | null;
+  test: string;
+  setup: string;
+  runs: PastRun[];
+  chats: Chat[];
+};
 
 export type Result = {
   branch: string;
@@ -96,6 +108,10 @@ export const api = {
     invoke<string[]>("apply_run", { path, branch, keep }),
   undoRun: (branch: string) => invoke<void>("undo_run", { branch }),
   switchBranch: (path: string, branch: string) => invoke<void>("switch_branch", { path, branch }),
+  saveChat: (path: string, chat: Chat) => invoke<void>("save_chat", { path, chat }),
+  renameChat: (path: string, id: string, title: string) => invoke<void>("rename_chat", { path, id, title }),
+  deleteChat: (path: string, id: string) => invoke<void>("delete_chat", { path, id }),
+  addRemote: (path: string, url: string) => invoke<void>("add_remote", { path, url }),
   commitFolder: (path: string, message: string) => invoke<void>("commit_folder", { path, message }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   execute: () => invoke<Result>("execute"),
@@ -130,6 +146,7 @@ export const api = {
   deleteRun: (path: string, branch: string) => invoke<void>("delete_run", { path, branch }),
   testProject: () => invoke<{ passed: boolean; ran: boolean; report: string }>("test_project"),
   push: () => invoke<void>("push_run"),
+  setGoUsage: (allowed: boolean) => invoke<void>("set_go_usage", { allowed }),
   limits: (cli: Cli) => invoke<Limits>("limits", { cli }),
   presets: () => invoke<Presets>("presets"),
   applyPreset: (name: string) => invoke<Stage[]>("apply_preset", { name }),

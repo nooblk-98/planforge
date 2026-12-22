@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { api, type PastRun, type Project } from "./api";
+import { api, type Chat, type PastRun, type Project } from "./api";
 import { RowMenu } from "./RowMenu";
 import type { Session } from "./session";
 import { Button, cn, Dialog, Dot, Input } from "./ui";
@@ -35,6 +35,8 @@ type Props = {
   onSettings: () => void;
   onProject: (path: string) => void;
   onRun: (path: string, run: PastRun | null) => void;
+  onChat: (path: string, chat: Chat) => void;
+  onChatDeleted: (id: string) => void;
   onUpdate: () => void;
   /** Read the list again after it was changed. */
   onChanged: () => void;
@@ -88,9 +90,12 @@ export function Sidebar(props: Props) {
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
         {projects.map((project) => {
           const open = project.path === props.selected;
-          const runs = project.runs.filter(
-            (run) => run.branch !== session?.result?.branch && run.outcome !== "running",
-          );
+          // A run that belongs to a chat is inside it, not a chat of its own.
+          const inChats = new Set(project.chats.flatMap((c) => c.branches));
+          if (session?.result) inChats.add(session.result.branch);
+          const runs = project.runs.filter((run) => !inChats.has(run.branch) && run.outcome !== "running");
+          const here = session?.path === project.path ? session : null;
+          const unsaved = here && !project.chats.some((c) => c.id === here.chat) ? here : null;
           return (
             <div key={project.path} className="mb-1">
               <RowMenu
@@ -141,16 +146,58 @@ export function Sidebar(props: Props) {
               </RowMenu>
               {open && (
                 <div className="ml-3.5 flex flex-col gap-px border-l pl-1.5">
-                  {session?.path === project.path && (
-                    <RowMenu actions={[{ label: "Close chat", icon: <X />, run: props.onCloseChat }]}>
-                      <Thread
-                        title={titleOf(session.goal)}
-                        tone={busy ? "running" : session.result ? "success" : "idle"}
-                        active={props.page === "thread" && !past}
-                        onClick={() => props.onRun(project.path, null)}
-                      />
-                    </RowMenu>
+                  {unsaved && (
+                    <Thread
+                      title={titleOf(unsaved.goal)}
+                      tone={busy ? "running" : "idle"}
+                      active={props.page === "thread" && !past}
+                      onClick={() => props.onRun(project.path, null)}
+                    />
                   )}
+                  {project.chats.map((chat) => {
+                    const open = here?.chat === chat.id;
+                    const title = chat.title || titleOf(chat.turns[0]?.message ?? "Chat");
+                    return (
+                      <RowMenu
+                        key={chat.id}
+                        actions={[
+                          ...(open ? [{ label: "Close chat", icon: <X />, run: props.onCloseChat }] : []),
+                          {
+                            label: "Rename",
+                            icon: <Pencil />,
+                            run: () =>
+                              setAsking({
+                                kind: "rename",
+                                title: "Rename chat",
+                                value: title,
+                                save: (name) => api.renameChat(project.path, chat.id, name),
+                              }),
+                          },
+                          {
+                            label: "Delete chat",
+                            icon: <Trash2 />,
+                            danger: true,
+                            run: () =>
+                              setAsking({
+                                kind: "delete",
+                                title: "Delete this chat?",
+                                detail: "It leaves the list with its runs' copies of the files. Your folder and its branches stay as they are.",
+                                confirm: "Delete",
+                                run: () => api.deleteChat(project.path, chat.id).then(() => props.onChatDeleted(chat.id)),
+                              }),
+                          },
+                        ]}
+                      >
+                        <Thread
+                          title={title}
+                          time={ago(chat.id)}
+                          tone={open && busy ? "running" : "success"}
+                          active={props.page === "thread" && !past && open}
+                          onClick={() => props.onChat(project.path, chat)}
+                        />
+                      </RowMenu>
+                    );
+                  })}
                   {runs.map((run) => (
                     <RowMenu
                       key={run.branch}
@@ -191,7 +238,7 @@ export function Sidebar(props: Props) {
                       />
                     </RowMenu>
                   ))}
-                  {!runs.length && session?.path !== project.path && (
+                  {!runs.length && !project.chats.length && !unsaved && (
                     <span className="px-2 py-1 text-xs text-muted-foreground">No runs yet</span>
                   )}
                 </div>
