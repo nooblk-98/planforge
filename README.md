@@ -21,16 +21,54 @@ Or, with Rust installed, build it from this folder:
 
 From a project folder:
 
-    planforge run "Add a /health endpoint" --test "pytest -q" --planner opus --coder opencode-go/glm-5.2
+    planforge run "Add a /health endpoint" --test "pytest -q"
 
 Each run starts in a fresh folder with only your committed files. If tests need installed dependencies, add a setup
 command such as `--setup "npm ci"`. It must not change tracked files or leave files that `.gitignore` misses.
 
 You approve the plan first. Work happens on a new branch in a separate folder, so your files stay untouched.
-`opencode models` lists the coder models you can use.
 
 After each run PlanForge prints what Claude and OpenCode used, and saves a JSON record with the usage, attempts and
 outcome. The dollar figures are the CLIs' estimates, not a subscription bill.
+
+## The four stages
+
+A run shows one line per stage with a spinner, then a tick or a cross and the time it took.
+
+| Stage | Runs on | What it does |
+| --- | --- | --- |
+| Plan | Claude | Splits your goal into tasks. You approve them. |
+| Work | OpenCode | Writes the code, then your test command runs. |
+| Review | Claude | Reviews the diff and suggests lessons. |
+| Publish | Claude | Writes the pull request. |
+
+After a passing run, if the repository has an `origin` remote, PlanForge asks before it writes the pull request, and
+asks again before it pushes the run's branch. It opens the pull request with the GitHub CLI (`gh`) if you have it.
+It never merges.
+
+### A model for each stage
+
+    planforge model plan opus
+    planforge model work opencode-go/glm-5.2
+    planforge model review sonnet
+    planforge model publish haiku
+    planforge model
+
+`opencode models` lists the work models. `planforge model plan --reset` goes back to the CLI's default. For one run,
+use `--planner`, `--coder`, `--reviewer` or `--publisher`.
+
+### Skills for each stage
+
+    planforge skill add work C:\skills\tdd
+    planforge skill add review https://github.com/you/your-skills
+    planforge skill add all C:\skills\house-style
+    planforge skill list
+    planforge skill remove work tdd
+
+A skill is a folder with a `SKILL.md` that starts with a `name` and a `description`. A stage's agent is told to use
+every skill installed for it, and still has the skills you installed in Claude Code or OpenCode yourself. Claude stays
+read-only whatever a skill says, and skills with `hooks` are refused. A work skill can make OpenCode run commands,
+so read a skill before you install it.
 
 Project memory is stored in `%APPDATA%\PlanForge`. `planforge memory` shows it.
 

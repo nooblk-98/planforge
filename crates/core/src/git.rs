@@ -7,7 +7,10 @@ use std::time::Duration;
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut cmd = Command::new("git");
-    cmd.current_dir(dir).args(args);
+    // A password prompt would wait unseen until the time limit.
+    cmd.current_dir(dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(args);
     let out = process::run(cmd, "", Duration::from_secs(120))?;
     if !out.success {
         bail!("git {} failed: {}", args.join(" "), out.stderr.trim());
@@ -52,4 +55,33 @@ pub fn staged_diff(worktree: &Path) -> Result<String> {
 
 pub fn commit(worktree: &Path, message: &str) -> Result<()> {
     git(worktree, &["commit", "-m", message]).map(drop)
+}
+
+/// The commit a run starts from.
+pub fn head(repo: &Path) -> Result<String> {
+    Ok(git(repo, &["rev-parse", "HEAD"])?.trim().to_owned())
+}
+
+/// The checked-out branch, or `None` when HEAD is detached.
+pub fn current_branch(repo: &Path) -> Result<Option<String>> {
+    let name = git(repo, &["branch", "--show-current"])?.trim().to_owned();
+    Ok((!name.is_empty()).then_some(name))
+}
+
+/// Committed changes since `base`.
+pub fn diff_since(worktree: &Path, base: &str) -> Result<String> {
+    git(
+        worktree,
+        &["diff", "--no-ext-diff", "--no-color", base, "HEAD"],
+    )
+}
+
+pub fn has_origin(repo: &Path) -> Result<bool> {
+    Ok(git(repo, &["remote"])?.lines().any(|name| name == "origin"))
+}
+
+/// Pushes one branch under the same name. Never forced.
+pub fn push(repo: &Path, branch: &str) -> Result<()> {
+    let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    git(repo, &["push", "origin", &refspec]).map(drop)
 }

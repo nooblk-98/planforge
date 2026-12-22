@@ -15,10 +15,11 @@ Both run as the user's installed CLIs with their existing sign-ins.
 - Keep removing `ANTHROPIC_API_KEY` from Claude's environment, or runs bill the API instead of the subscription.
 - Only Claude and OpenCode are supported. Do not add a provider abstraction for others.
 - Send prompts through stdin, never as arguments. Windows limits command lines.
-- Claude gets read-only tools. Only OpenCode edits files.
+- Claude gets read-only tools, plus `Skill` to load instructions. Only OpenCode edits files.
 - The test command comes from the user, never from a model.
 - Save a lesson only after the user approves it.
-- Each run stays on its own branch and worktree. Never merge or push for the user.
+- Each run stays on its own branch and worktree. Never merge for the user. Push only the run's branch, only after
+  the user says yes in the publish stage.
 - Windows is the release target. Keep platform code behind `cfg` in `process.rs` and `locate.rs`.
 
 ## Before finishing a change

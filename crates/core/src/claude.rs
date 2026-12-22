@@ -2,7 +2,7 @@
 //!
 //! PlanForge never reads, stores or sends Claude credentials. It starts the
 //! unmodified `claude` program, which uses the login from `claude auth login`.
-use crate::{process, usage::Usage};
+use crate::{process, stage::Agent, usage::Usage};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -23,7 +23,6 @@ const REMOVED_ENV: &[&str] = &[
 
 pub struct Claude {
     pub binary: PathBuf,
-    pub model: Option<String>,
     pub timeout: Duration,
 }
 
@@ -51,6 +50,7 @@ impl Claude {
     pub fn ask<T: DeserializeOwned>(
         &self,
         dir: &Path,
+        agent: &Agent,
         prompt: &str,
         schema: &Value,
         usage: &mut Usage,
@@ -58,12 +58,20 @@ impl Claude {
         let mut cmd = self.command();
         cmd.current_dir(dir)
             .args(["-p", "--output-format", "json"])
-            .args(["--tools", "Read,Glob,Grep"])
+            // `Skill` only loads instructions: it adds no way to write or run anything.
+            .args(["--tools", "Read,Glob,Grep,Skill"])
+            .args(["--allowedTools", "Skill"])
+            .args(["--settings", r#"{"disableSkillShellExecution":true}"#])
             // A cloned repo's hooks and MCP servers must not run without the user's consent.
             .args(["--setting-sources", "user", "--strict-mcp-config"])
             .args(["--json-schema", &schema.to_string()]);
-        if let Some(model) = &self.model {
+        if let Some(model) = &agent.model {
             cmd.args(["--model", model]);
+        }
+        if let Some(skills) = &agent.skills {
+            cmd.arg("--plugin-dir").arg(&skills.plugin_dir);
+            // So Claude can read the other files a skill refers to.
+            cmd.arg("--add-dir").arg(skills.skills_dir());
         }
         usage.calls += 1;
         let out = process::run(cmd, prompt, self.timeout)?;

@@ -7,3 +7,5 @@ edition.workspace = true
 planforge-core = { path = "../core" }
 anyhow.workspace = true
 clap = { version = "4", features = ["derive"] }
+console = "0.16"
+indicatif = "0.18"

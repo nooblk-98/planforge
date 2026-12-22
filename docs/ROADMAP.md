@@ -1,6 +1,7 @@
 # Roadmap
 
-1. **Engine and CLI (built).** Plan, code, test, review, commit, project memory. Tested with fake CLIs only.
+1. **Engine and CLI (built).** Plan, code, test, review, commit, project memory. Four stages with their own models
+   and skills, a live step view and publishing to a pull request. Tested with fake CLIs only.
 2. **Prove it (next).** Run about 10 real tasks. Compare quality and usage with Claude Code alone, using the usage and
    outcome saved in each run record. Stop here if it does not win.
 3. **Desktop app.** Tauri 2 in `crates/desktop`, calling `planforge-core` directly. React UI with a project sidebar,
