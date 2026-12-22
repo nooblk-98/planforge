@@ -54,6 +54,8 @@ export function App() {
   /** What the run on screen has changed so far. */
   const [changed, setChanged] = useState("");
   const [viewing, setViewing] = useState(0);
+  /** Files that differ in the folder from what Apply would write. */
+  const [clash, setClash] = useState<{ branch: string; files: string[] } | null>(null);
   const [panel, setPanel] = useState(() => localStorage.getItem("panel") !== "hidden");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -159,11 +161,12 @@ export function App() {
   }, [selected]);
   useEffect(readInfo, [readInfo, busy, past]);
 
-  const applyBranch = (branch: string) => {
+  const applyBranch = (branch: string, keep?: "mine" | "runs") => {
     if (!selected) return;
     void act(async () => {
-      await api.applyRun(selected, branch);
-      setApplied((current) => [...current, branch]);
+      const files = await api.applyRun(selected, branch, keep);
+      if (files.length) setClash({ branch, files });
+      else setApplied((current) => [...current, branch]);
     });
   };
   const commit = (message: string) => {
@@ -459,6 +462,35 @@ export function App() {
         onNew={newRun}
         onSettings={openSettings}
       />
+
+      <Dialog open={!!clash} title="These files differ in your folder" onClose={() => setClash(null)}>
+        <ul className="m-0 max-h-40 overflow-auto pl-5 font-mono text-xs leading-6">
+          {clash?.files.map((file) => <li key={file}>{file}</li>)}
+        </ul>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          Your folder has its own version of these. Choose which to keep. Everything else from the run is applied either
+          way, and nothing of yours is lost: replaced files stay in PlanForge's backup or your folder's history.
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => setClash(null)}>
+            Cancel
+          </Button>
+          {(["mine", "runs"] as const).map((keep) => (
+            <Button
+              key={keep}
+              variant={keep === "runs" ? "primary" : "ghost"}
+              disabled={busy}
+              onClick={() => {
+                const { branch } = clash!;
+                setClash(null);
+                applyBranch(branch, keep);
+              }}
+            >
+              {keep === "runs" ? "Use the run's version" : "Keep mine"}
+            </Button>
+          ))}
+        </div>
+      </Dialog>
 
       <Dialog open={!!toSetUp} title="Make the first commit?" onClose={() => setToSetUp(null)}>
         <p className="text-sm leading-relaxed text-muted-foreground">

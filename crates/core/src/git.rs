@@ -1,6 +1,6 @@
 //! Each run works on its own branch in its own worktree, away from the user's files.
 use crate::{locate, memory, process};
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -56,11 +56,12 @@ fn git_with(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String> {
         let verb = args
             .iter()
             .find(|a| !a.starts_with('-') && !a.contains('='));
-        bail!(
-            "git {} failed: {}",
-            verb.copied().unwrap_or(""),
-            reason(&out.stderr)
-        );
+        // A merge says what clashed on standard output.
+        let why = match reason(&out.stderr) {
+            why if why.is_empty() => reason(&out.stdout),
+            why => why,
+        };
+        bail!("git {} failed: {why}", verb.copied().unwrap_or(""));
     }
     Ok(out.stdout)
 }
@@ -74,7 +75,11 @@ fn reason(stderr: &str) -> String {
     let serious: Vec<&str> = lines
         .iter()
         .copied()
-        .filter(|l| l.starts_with("fatal:") || l.starts_with("error:"))
+        .filter(|l| {
+            ["fatal:", "error:", "CONFLICT"]
+                .iter()
+                .any(|p| l.starts_with(p))
+        })
         .collect();
     let shown = if serious.is_empty() { &lines } else { &serious };
     process::tail(&shown[..shown.len().min(3)].join("\n"), 400)
@@ -219,22 +224,110 @@ pub fn commit_all(repo: &Path, message: &str) -> Result<()> {
     commit(repo, message)
 }
 
-/// Merges a run's branch into the folder. Only on the user's click.
-pub fn apply(repo: &Path, branch: &str) -> Result<()> {
+/// Whose version wins where the folder and a run changed the same thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    Mine,
+    Runs,
+}
+
+/// What applying a run came to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Applied {
+    Done,
+    /// The folder is unchanged. These files differ in it, so the user has to choose.
+    Clash(Vec<String>),
+}
+
+/// Merges a run's branch into the folder. Only on the user's click. With no `keep`,
+/// a clash changes nothing and names the files.
+pub fn apply(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Applied> {
     if !branch.starts_with("planforge/") {
         bail!("only a PlanForge run can be applied");
     }
     snapshot(repo)?;
     set_identity(repo)?;
-    if let Err(error) = git(repo, &["merge", "--no-edit", branch]) {
-        // Leaves the folder as it was.
-        let _ = git(repo, &["merge", "--abort"]);
-        bail!(
-            "Could not apply the changes, and your folder is unchanged. If you edited the same files, \
-             commit or undo your edits first. ({error})"
-        );
+
+    // Files git does not track, which the merge would have to write over.
+    let new = git(repo, &["diff", "--name-only", "-z", "HEAD", branch])?;
+    let tracked = git(repo, &["ls-files", "-z"])?;
+    let tracked: std::collections::HashSet<&str> = tracked.split_terminator('\0').collect();
+    let in_the_way: Vec<String> = new
+        .split_terminator('\0')
+        .filter(|f| !tracked.contains(f) && repo.join(f).is_file())
+        .map(str::to_owned)
+        .collect();
+    let Some(keep) = keep else {
+        if !in_the_way.is_empty() {
+            return Ok(Applied::Clash(in_the_way));
+        }
+        return merge(repo, branch, None);
+    };
+
+    // Set aside, so nothing of the user's is ever lost.
+    let aside = memory::data_dir().join("backup").join(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis()
+            .to_string(),
+    );
+    for file in &in_the_way {
+        let to = aside.join(file);
+        fs::create_dir_all(to.parent().context("a file without a folder")?)?;
+        fs::copy(repo.join(file), &to)?;
+        fs::remove_file(repo.join(file))?;
     }
-    Ok(())
+    let result = merge(repo, branch, Some(keep));
+    // Mine are put back after the merge, and also when it failed.
+    if keep == Keep::Mine || result.is_err() {
+        for file in &in_the_way {
+            fs::copy(aside.join(file), repo.join(file))?;
+        }
+    }
+    result
+}
+
+fn merge(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Applied> {
+    let Err(error) = git(repo, &["merge", "--no-edit", branch]) else {
+        return Ok(Applied::Done);
+    };
+    let clashed = git(repo, &["diff", "--name-only", "-z", "--diff-filter=U"])?;
+    let clashed: Vec<String> = clashed.split_terminator('\0').map(str::to_owned).collect();
+    let resolved = match keep {
+        Some(keep) if !clashed.is_empty() => resolve(repo, &clashed, keep),
+        _ => Err(error),
+    };
+    match resolved {
+        Ok(()) => Ok(Applied::Done),
+        Err(error) => {
+            // Leaves the folder as it was.
+            let _ = git(repo, &["merge", "--abort"]);
+            if keep.is_none() && !clashed.is_empty() {
+                return Ok(Applied::Clash(clashed));
+            }
+            bail!(
+                "Could not apply the changes, and your folder is unchanged. If you edited the same \
+                 files, commit or undo your edits first. ({error})"
+            );
+        }
+    }
+}
+
+/// Finishes a merge by taking one side of every file that clashed.
+fn resolve(repo: &Path, clashed: &[String], keep: Keep) -> Result<()> {
+    let side = match keep {
+        Keep::Mine => "--ours",
+        Keep::Runs => "--theirs",
+    };
+    for file in clashed {
+        // A side that deleted the file has nothing to check out.
+        if git(repo, &["checkout", side, "--", file]).is_ok() {
+            git(repo, &["add", "--", file])?;
+        } else {
+            git(repo, &["rm", "-q", "-f", "--", file])?;
+        }
+    }
+    git(repo, &["commit", "--no-edit", "-q"]).map(drop)
 }
 
 /// One line per changed or new file, ignored files left out.

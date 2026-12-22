@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.2
+- When your folder has its own version of a file a run wrote, Apply now asks which to keep, instead of failing
+  with an empty message. Replaced files are kept in a backup.
+- "Open folder" opens your project folder on Windows, not Documents.
+- A folder without git no longer shows a Commit box.
+- No more "Remember for this project?" tips about PlanForge's own messages.
+
 ## 0.10.1
 - Fixed: a run could fail with "No files were changed" while the files appeared in your own folder. The plan named
   your folder, so the coder wrote there instead of in the run's copy.

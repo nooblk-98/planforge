@@ -64,7 +64,10 @@ fn folders_with_and_without_git() {
 
     // The user edits their folder before applying.
     fs::write(plain.join("notes.txt"), "mine, edited\r\n").unwrap();
-    git::apply(&repo, "planforge/2").unwrap();
+    assert_eq!(
+        git::apply(&repo, "planforge/2", None).unwrap(),
+        git::Applied::Done
+    );
     assert_eq!(
         fs::read_to_string(plain.join("index.html")).unwrap(),
         "<canvas>\n"
@@ -80,11 +83,33 @@ fn folders_with_and_without_git() {
     let third = temp.path().join("run3");
     a_run(&repo, &third, "planforge/3", "game.js", "theirs()\n");
     fs::write(plain.join("game.js"), "my own()\n").unwrap();
-    assert!(git::apply(&repo, "planforge/3").is_err());
+    assert_eq!(
+        git::apply(&repo, "planforge/3", None).unwrap(),
+        git::Applied::Clash(vec!["game.js".into()])
+    );
     assert_eq!(
         fs::read_to_string(plain.join("game.js")).unwrap(),
         "my own()\n"
     );
+    git::apply(&repo, "planforge/3", Some(git::Keep::Runs)).unwrap();
+    assert_eq!(
+        fs::read_to_string(plain.join("game.js")).unwrap(),
+        "theirs()\n"
+    );
+
+    // Keeping one's own version still takes the rest of the run.
+    let other = temp.path().join("run3b");
+    a_run(&repo, &other, "planforge/3b", "game.js", "again()\n");
+    fs::write(other.join("extra.js"), "extra\n").unwrap();
+    git::staged_diff(&other).unwrap();
+    git::commit(&other, "extra").unwrap();
+    fs::write(plain.join("game.js"), "mine again\n").unwrap();
+    git::apply(&repo, "planforge/3b", Some(git::Keep::Mine)).unwrap();
+    assert_eq!(
+        fs::read_to_string(plain.join("game.js")).unwrap(),
+        "mine again\n"
+    );
+    assert!(plain.join("extra.js").exists());
 
     // The user's own repository: apply merges, and Commit commits their changes.
     let own = temp.path().join("own");
@@ -98,9 +123,16 @@ fn folders_with_and_without_git() {
     assert!(!git::is_plain(&repo));
     let run = temp.path().join("run4");
     a_run(&repo, &run, "planforge/4", "b.txt", "b\n");
-    git::apply(&repo, "planforge/4").unwrap();
-    assert!(own.join("b.txt").exists());
-    assert!(git::apply(&repo, "main").is_err());
+    // An untracked file of theirs is in the way: nothing happens until they choose.
+    fs::write(own.join("b.txt"), "my b\n").unwrap();
+    assert_eq!(
+        git::apply(&repo, "planforge/4", None).unwrap(),
+        git::Applied::Clash(vec!["b.txt".into()])
+    );
+    assert_eq!(fs::read_to_string(own.join("b.txt")).unwrap(), "my b\n");
+    git::apply(&repo, "planforge/4", Some(git::Keep::Runs)).unwrap();
+    assert_eq!(fs::read_to_string(own.join("b.txt")).unwrap().trim(), "b");
+    assert!(git::apply(&repo, "main", None).is_err());
     assert!(git::commit_all(&repo, "nothing").is_err());
     fs::write(own.join("a.txt"), "changed\n").unwrap();
     git::commit_all(&repo, "Update").unwrap();
