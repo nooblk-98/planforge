@@ -1,6 +1,7 @@
-import { FileDiff, FolderOpen, GitBranch, GitCommitHorizontal, GitMerge } from "lucide-react";
+import { FileDiff as DiffIcon, FileMinus, FilePen, FilePlus, FolderOpen, GitBranch, GitCommitHorizontal, GitMerge } from "lucide-react";
 import { useState } from "react";
 import type { ProjectInfo, Stage } from "./api";
+import type { FileDiff } from "./diff";
 import type { Steps } from "./steps";
 import { CARD, StepList } from "./Thread";
 import { Button, cn, Input } from "./ui";
@@ -13,20 +14,61 @@ type Props = {
   branch?: string;
   applied: boolean;
   info: ProjectInfo | null;
-  changedFiles: number;
+  /** The files the run has created, changed or deleted so far. */
+  files: FileDiff[];
   onApply: (branch: string) => void;
   onCommit: (message: string) => void;
-  onChanges: () => void;
+  /** Opens the diff view at one file. */
+  onChanges: (file: number) => void;
   onOpenFolder: () => void;
 };
 
 /** The right side: how the run is going, and what to do with what it made. */
-export function RunPanel({ steps, stages, busy, branch, applied, info, changedFiles, ...on }: Props) {
+export function RunPanel({ steps, stages, busy, branch, applied, info, files, ...on }: Props) {
   const [message, setMessage] = useState("");
   const uncommitted = info && !info.plain ? info.changes : 0;
   return (
     <aside className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l p-3">
       {steps && <StepList steps={steps} stages={stages} />}
+
+      {steps && (
+        <div className={cn(CARD, "p-3")}>
+          <h3 className="m-0 mb-2 flex items-center gap-2 text-sm font-semibold">
+            <DiffIcon className="size-4" /> File changes
+            {files.length > 0 && <span className="font-normal text-muted-foreground">{files.length}</span>}
+          </h3>
+          {!files.length && <p className="my-0 text-xs text-muted-foreground">No files changed yet.</p>}
+          <div className="max-h-64 overflow-y-auto">
+            {files.map((file, i) => {
+              const Icon = file.status === "new" ? FilePlus : file.status === "deleted" ? FileMinus : FilePen;
+              const what = file.status === "new" ? "Created" : file.status === "deleted" ? "Deleted" : "Modified";
+              return (
+                <button
+                  key={file.name}
+                  type="button"
+                  onClick={() => on.onChanges(i)}
+                  title={`${what}: ${file.name}. Click to see the diff.`}
+                  className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs hover:bg-accent"
+                >
+                  <Icon
+                    className={cn(
+                      "size-3.5 shrink-0",
+                      file.status === "new" && "text-success",
+                      file.status === "deleted" && "text-error",
+                      !file.status && "text-warning",
+                    )}
+                  />
+                  <span className={cn("min-w-0 flex-1 truncate font-mono", file.status === "deleted" && "line-through")}>
+                    {file.name}
+                  </span>
+                  <span className="text-success tabular-nums">+{file.added}</span>
+                  <span className="text-error tabular-nums">-{file.removed}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className={cn(CARD, "p-3")}>
         <h3 className="m-0 mb-2 flex items-center gap-2 text-sm font-semibold">
@@ -43,11 +85,6 @@ export function RunPanel({ steps, stages, busy, branch, applied, info, changedFi
           <Button variant="primary" disabled={busy || !branch || applied} onClick={() => branch && on.onApply(branch)}>
             <GitMerge /> {applied ? "Applied" : "Merge into my folder"}
           </Button>
-          {changedFiles > 0 && (
-            <Button onClick={on.onChanges}>
-              <FileDiff /> See changes ({changedFiles} {changedFiles === 1 ? "file" : "files"})
-            </Button>
-          )}
           <Button variant="ghost" onClick={on.onOpenFolder}>
             <FolderOpen /> Open folder
           </Button>

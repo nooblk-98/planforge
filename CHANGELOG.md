@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1
+- Fixed: a run could fail with "No files were changed" while the files appeared in your own folder. The plan named
+  your folder, so the coder wrote there instead of in the run's copy.
+- Long messages, plans and test reports start folded, with "Show more".
+- The right panel lists the files being created, changed and deleted while the run goes. Click one for its diff.
+- The chat reads in order (planning, the plan, then the work) and follows the work as it happens.
+
 ## 0.10.0
 - A Test stage before Publish runs what was built: it starts the app, tries it and runs your project's tests, then
   says whether it works. If it does not, the coder gets one round to fix it. It has its own agent, model and skills.

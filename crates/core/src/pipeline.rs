@@ -11,7 +11,7 @@ use crate::{
 use anyhow::{bail, Context, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -106,6 +106,10 @@ pub enum Event {
     Warning {
         message: String,
     },
+    /// What the run has changed so far, as a diff from where it started.
+    Changes {
+        diff: String,
+    },
     /// One thing an agent did, such as reading a file or running a command.
     Activity {
         stage: Stage,
@@ -177,7 +181,8 @@ impl Pipeline<'_> {
              lines in one or two files, set `direct` to true with one task: you will make it yourself. For anything \
              larger set `direct` to false and split it into the fewest small tasks that can each be coded, tested \
              and reviewed alone, in order. Another model writes the code and sees only one task at a time, so give \
-             each task exact file paths, function names and behaviour. Acceptance items must be checkable.\n\n\
+             each task exact file paths, function names and behaviour. Write paths relative to the project root, \
+             never absolute: the work happens in a copy of the project. Acceptance items must be checkable.\n\n\
              # Goal\n{goal}\n\n{context}{}",
             self.memory_section()?
         );
@@ -195,6 +200,14 @@ impl Pipeline<'_> {
         if !plan.tasks.is_empty() {
             plan.answer.clear();
             plan.action.clear();
+        }
+        // A task naming the user's folder would send the coder there, past its own copy.
+        for task in &mut plan.tasks {
+            task.title = relative(&task.title, &self.repo);
+            task.instructions = relative(&task.instructions, &self.repo);
+            for item in &mut task.acceptance {
+                *item = relative(item, &self.repo);
+            }
         }
         Ok(plan)
     }
@@ -569,7 +582,26 @@ impl Pipeline<'_> {
     fn code(&self, dir: &Path, stage: Stage, agent: &Agent, prompt: String) -> Result<String> {
         let prompt = with_skills(prompt, agent);
         let mut totals = self.usage.get();
-        let say = |text| (self.on_event)(Event::Activity { stage, text });
+        // Shown as the files change. Testing's changes are thrown away, so not its.
+        let shown = RefCell::new((Instant::now(), String::new()));
+        let show = |wait: Duration| {
+            let mut shown = shown.borrow_mut();
+            if stage == Stage::Test || shown.0.elapsed() < wait {
+                return;
+            }
+            shown.0 = Instant::now();
+            if let Ok(diff) = git::live_diff(dir) {
+                let diff: String = diff.chars().take(MAX_DIFF_CHARS).collect();
+                if diff != shown.1 {
+                    shown.1.clone_from(&diff);
+                    (self.on_event)(Event::Changes { diff });
+                }
+            }
+        };
+        let say = |text| {
+            (self.on_event)(Event::Activity { stage, text });
+            show(Duration::from_secs(1));
+        };
         let answer = match agent.cli {
             Cli::OpenCode => {
                 let opencode = self.clis.opencode.as_ref().context(MISSING)?;
@@ -585,6 +617,7 @@ impl Pipeline<'_> {
             }
         };
         self.usage.set(totals);
+        show(Duration::ZERO);
         answer
     }
 
@@ -638,7 +671,9 @@ impl Pipeline<'_> {
 
     fn coding_prompt(&self, task: &Task, feedback: &str) -> Result<String> {
         let mut prompt = format!(
-            "Do this one task in the current directory. Change only what it needs. Do not commit.\n\n# Task\n{}\n\n{}",
+            "Do this one task in the current directory. Change only what it needs. Do not commit.\n\
+             The current directory is this run's own copy of the project. Read and write files only here, \
+             by relative paths, even if the task names another folder.\n\n# Task\n{}\n\n{}",
             describe(task),
             self.memory_section()?
         );
@@ -738,6 +773,39 @@ fn command_log(out: &process::Output, max_chars: usize) -> String {
     process::tail(&format!("{}\n{}", out.stdout, out.stderr), max_chars)
 }
 
+/// Rewrites paths under `root` in the planner's text as paths relative to it.
+fn relative(text: &str, root: &Path) -> String {
+    let root = root.to_string_lossy();
+    let root = root
+        .trim_start_matches(r"\\?\")
+        .trim_end_matches(['/', '\\']);
+    let mut text = text.to_owned();
+    for root in [root.replace('\\', "/"), root.replace('/', "\\")] {
+        let mut kept = String::new();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(&root) {
+            kept += &rest[..at];
+            rest = &rest[at + root.len()..];
+            if let Some(inside) = rest.strip_prefix(['/', '\\']) {
+                // The root followed by a file, or by nothing but its closing slash.
+                if inside.starts_with(|c: char| c.is_alphanumeric() || c == '.' || c == '_') {
+                    rest = inside;
+                } else {
+                    kept.push('.');
+                }
+            } else if rest.starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_') {
+                // Another folder whose name only starts the same way.
+                kept += &root;
+            } else {
+                kept.push('.');
+            }
+        }
+        kept += rest;
+        text = kept;
+    }
+    text
+}
+
 /// The tester's last line says whether the app works. Without one, nothing was shown.
 fn verdict(reply: &str) -> Tried {
     let mut passed = false;
@@ -796,4 +864,20 @@ fn draft_schema() -> Value {
 fn lessons_schema() -> Value {
     json!({"type":"object","required":["lessons"],"properties":{
         "lessons":{"type":"array","items":{"type":"string"}}}})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::relative;
+    use std::path::Path;
+
+    #[test]
+    fn the_users_folder_is_taken_out_of_tasks() {
+        let root = Path::new("C:/Users/a/gg/ss");
+        let text = r"In C:\Users\a\gg\ss (empty), create C:\Users\a\gg\ss\snake.js and C:/Users/a/gg/ss/x/y.js. Not C:/Users/a/gg/ss-old.";
+        assert_eq!(
+            relative(text, root),
+            "In . (empty), create snake.js and x/y.js. Not C:/Users/a/gg/ss-old."
+        );
+    }
 }

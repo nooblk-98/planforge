@@ -18,7 +18,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { api, CLI_NAMES, type Approval, type PastRun, type Plan, type Stage, type Turn } from "./api";
 import type { Session } from "./session";
 import { STAGES, TITLES, type Line, type Steps } from "./steps";
-import { Button, cn, CopyButton, Dot, Input, Spinner } from "./ui";
+import { Button, cn, CopyButton, Dot, Fold, Input, Spinner } from "./ui";
 import { clock, folderName } from "./util";
 
 export const CARD = "rounded-xl border bg-card p-4";
@@ -145,7 +145,7 @@ function Feed({ lines, busy }: { lines: Line[]; busy: boolean }) {
 function Asked({ text, files }: { text: string; files?: string[] }) {
   return (
     <div className="max-w-[80%] self-end rounded-2xl bg-message px-3.5 py-2 text-sm whitespace-pre-wrap">
-      {text}
+      <Fold>{text}</Fold>
       {!!files?.length && (
         <div className="mt-1 text-xs text-muted-foreground">Attached: {files.map(folderName).join(", ")}</div>
       )}
@@ -156,7 +156,9 @@ function Asked({ text, files }: { text: string; files?: string[] }) {
 function Answer({ text }: { text: string }) {
   return (
     <div className="flex items-start gap-1">
-      <div className="min-w-0 flex-1 text-sm leading-relaxed whitespace-pre-wrap">{text}</div>
+      <div className="min-w-0 flex-1 text-sm leading-relaxed whitespace-pre-wrap">
+        <Fold height={240}>{text}</Fold>
+      </div>
       <CopyButton text={text} title="Copy answer" />
     </div>
   );
@@ -175,18 +177,22 @@ function PlanCard({ plan, children }: { plan: Plan; children?: React.ReactNode }
   return (
     <div className={CARD}>
       <h3 className="m-0 mb-1 text-sm font-semibold">Plan</h3>
-      <p className="mt-0 mb-3 text-sm leading-relaxed">{plan.summary}</p>
+      <div className="mb-3 text-sm leading-relaxed">
+        <Fold height={70}>{plan.summary}</Fold>
+      </div>
       {plan.tasks.map((task, i) => (
         <div key={i} className="mb-3 flex gap-3">
           <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-medium">{i + 1}</span>
           <div className="min-w-0">
             <div className="text-sm font-medium">{task.title}</div>
-            <p className="my-1 text-sm leading-relaxed text-muted-foreground">{task.instructions}</p>
-            {task.acceptance.map((item, j) => (
-              <div key={j} className="flex items-start gap-1.5 text-xs text-muted-foreground">
-                <Check className="mt-0.5 size-3 shrink-0" /> {item}
-              </div>
-            ))}
+            <Fold height={48}>
+              <p className="my-1 text-sm leading-relaxed text-muted-foreground">{task.instructions}</p>
+              {task.acceptance.map((item, j) => (
+                <div key={j} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                  <Check className="mt-0.5 size-3 shrink-0" /> {item}
+                </div>
+              ))}
+            </Fold>
           </div>
         </div>
       ))}
@@ -246,7 +252,8 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
     <>
       <History turns={session.history} />
       <Asked text={session.goal} files={session.files} />
-      <Feed lines={feed} busy={busy} />
+      {/* In the order it happened: reading, then the plan, then the work on it. */}
+      <Feed lines={feed.filter((line) => line.stage === "plan")} busy={busy && !plan} />
       {plan && (
         <PlanCard plan={plan}>
           {plan.direct && !session.approved && (
@@ -295,6 +302,9 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
           )}
         </PlanCard>
       )}
+      {session.approved && (
+        <Feed lines={feed.filter((line) => line.stage !== "plan")} busy={busy && !result} />
+      )}
       {approval && (
         <div className={cn(CARD, "border-warning/50")}>
           <h3 className="m-0 mb-1 text-sm font-semibold">
@@ -322,9 +332,9 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
                 <Dot tone={result.tried.passed ? "success" : "error"} />
                 {result.tried.passed ? "Tested: the app was run and works" : "Tested: the app did not pass"}
               </h3>
-              <p className="my-0 max-h-48 overflow-y-auto text-sm whitespace-pre-wrap text-muted-foreground">
-                {result.tried.report}
-              </p>
+              <div className="text-sm whitespace-pre-wrap text-muted-foreground">
+                <Fold>{result.tried.report}</Fold>
+              </div>
             </div>
           )}
           <div className={cn(CARD, applied.includes(result.branch) ? "border-success/40" : "border-primary/50")}>
@@ -448,7 +458,9 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
 export function Past({ run }: { run: PastRun }) {
   return (
     <>
-      <div className="max-w-[80%] self-end rounded-2xl bg-message px-3.5 py-2 text-sm whitespace-pre-wrap">{run.goal}</div>
+      <div className="max-w-[80%] self-end rounded-2xl bg-message px-3.5 py-2 text-sm whitespace-pre-wrap">
+        <Fold>{run.goal}</Fold>
+      </div>
       <div className={cn(CARD, "flex items-center gap-2 py-3 text-sm")}>
         <Dot tone={run.outcome === "passed" ? "success" : "error"} />
         <b className="font-medium">{run.outcome === "passed" ? "Passed" : "Failed"}</b>

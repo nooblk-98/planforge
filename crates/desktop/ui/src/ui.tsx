@@ -1,7 +1,7 @@
 // The few controls the app needs, styled like T3 Code's.
 import { Dialog as Base } from "@base-ui/react/dialog";
-import { Check, Copy, LoaderCircle } from "lucide-react";
-import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { Check, ChevronDown, Copy, LoaderCircle } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 
 export const cn = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
@@ -109,6 +109,46 @@ export function Dialog(props: {
         </Base.Popup>
       </Base.Portal>
     </Base.Root>
+  );
+}
+
+/** Long content starts cut to `height` pixels, with a button to see all of it. */
+export function Fold({ height = 120, children }: { height?: number; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = content.current!;
+    // Content only a little taller than the limit is not worth a button.
+    const measure = () => setLong(element.scrollHeight > height + 40);
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(element);
+    measure();
+    return () => watcher.disconnect();
+  }, [height]);
+  const cut = long && !open;
+  return (
+    <div>
+      <div
+        style={
+          cut
+            ? { maxHeight: height, overflow: "hidden", maskImage: "linear-gradient(black 60%, transparent)" }
+            : undefined
+        }
+      >
+        <div ref={content}>{children}</div>
+      </div>
+      {long && (
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          className="mt-1 flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+        >
+          <ChevronDown className={cn("size-3", open && "rotate-180")} />
+          {open ? "Show less" : "Show more"}
+        </button>
+      )}
+    </div>
   );
 }
 

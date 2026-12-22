@@ -43,6 +43,15 @@ fn folders_with_and_without_git() {
 
     let first = temp.path().join("run1");
     a_run(&repo, &first, "planforge/1", "index.html", "<canvas>\n");
+    // The live view has committed and uncommitted changes, and disturbs nothing.
+    fs::write(first.join("style.css"), "body{}\n").unwrap();
+    fs::remove_file(first.join("notes.txt")).unwrap();
+    let diff = git::live_diff(&first).unwrap();
+    for part in ["b/index.html", "b/style.css", "deleted file"] {
+        assert!(diff.contains(part), "{part}");
+    }
+    assert!(git::changes(&first).unwrap().contains("?? style.css"));
+    git::discard(&first, "HEAD").unwrap();
     assert!(!plain.join("index.html").exists());
 
     // A follow-up starts from the run that is not applied yet.
