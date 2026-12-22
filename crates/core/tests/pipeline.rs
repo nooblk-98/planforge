@@ -423,3 +423,19 @@ fn codex_can_run_every_stage() {
             "cache_write_tokens":0,"cost_usd":0.0})
     );
 }
+
+#[test]
+fn a_plain_folder_becomes_ready_without_committing_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("site");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("index.html"), "hi").unwrap();
+    fs::write(project.join(".env"), "SECRET=1").unwrap();
+    assert!(!repo_git::ready(&project));
+
+    let root = repo_git::prepare(&project).unwrap();
+    assert!(repo_git::ready(&root));
+    let tracked = git(&root, &["ls-files"]);
+    assert_eq!(tracked, ".gitignore\nindex.html\n");
+    assert!(repo_git::changes(&root).unwrap().is_empty());
+}

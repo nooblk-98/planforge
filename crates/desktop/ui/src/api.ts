@@ -38,7 +38,14 @@ export type Result = {
   usage: { claude: Usage; opencode: Usage; codex: Usage };
 };
 
-export type Check = { ok: boolean; text: string };
+export type Status = {
+  cli: Cli;
+  installed: boolean;
+  connected: boolean;
+  detail: string;
+  version: string | null;
+};
+export type Model = { id: string; name: string; detail: string };
 export type Update = { version: string; changelog: string };
 
 export const api = {
@@ -47,18 +54,23 @@ export const api = {
   execute: () => invoke<Result>("execute"),
   draft: () => invoke<Draft>("draft"),
   publish: (draft: Draft) => invoke<{ url?: string; pushedOnly?: string }>("publish_run", { draft }),
+  stop: () => invoke<void>("stop"),
   rememberLesson: (path: string, lesson: string) => invoke<void>("remember_lesson", { path, lesson }),
   projects: () => invoke<Project[]>("projects"),
-  addProject: (path: string) => invoke<string>("add_project", { path }),
+  needsSetup: (path: string) => invoke<boolean>("needs_setup", { path }),
+  addProject: (path: string, setUp: boolean) => invoke<string>("add_project", { path, setUp }),
+  saveProject: (path: string, test: string, setup: string) => invoke<void>("save_project", { path, test, setup }),
   removeProject: (path: string) => invoke<void>("remove_project", { path }),
+  projectMemory: (path: string) => invoke<{ folder: string; text: string }>("project_memory", { path }),
+  dataFolder: () => invoke<string>("data_folder"),
   stages: () => invoke<Stage[]>("stages"),
+  setCli: (stage: StageName, cli: Cli) => invoke<Stage[]>("set_cli", { stage, cli }),
   setModel: (stage: StageName, model: string | null) => invoke<Stage[]>("set_model", { stage, model }),
   addSkill: (stages: StageName[], source: string) => invoke<Stage[]>("add_skill", { stages, source }),
   removeSkill: (stage: StageName, name: string) => invoke<Stage[]>("remove_skill", { stage, name }),
+  models: (cli: Cli) => invoke<Model[]>("models", { cli }),
+  status: (cli: Cli) => invoke<Status>("status", { cli }),
   checkUpdate: () => invoke<Update | null>("check_update"),
   updateNow: () => invoke<void>("update_now"),
   version: () => invoke<string>("app_version"),
-  setCli: (stage: StageName, cli: Cli) => invoke<Stage[]>("set_cli", { stage, cli }),
-  models: (cli: Cli) => invoke<string[]>("models", { cli }),
-  doctor: () => invoke<Record<Cli, Check>>("doctor"),
 };

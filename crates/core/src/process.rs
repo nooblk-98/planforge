@@ -2,6 +2,7 @@
 use anyhow::{bail, Context, Result};
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -9,6 +10,18 @@ pub struct Output {
     pub success: bool,
     pub stdout: String,
     pub stderr: String,
+}
+
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// Stops the running process, and any started after it, until `resume`.
+/// For the desktop app's Stop button, which runs one action at a time.
+pub fn stop() {
+    STOPPED.store(true, Ordering::SeqCst);
+}
+
+pub fn resume() {
+    STOPPED.store(false, Ordering::SeqCst);
 }
 
 /// Prompts go through stdin, never argv: Windows limits a command line to 32k
@@ -34,6 +47,10 @@ pub fn run(mut cmd: Command, stdin: &str, timeout: Duration) -> Result<Output> {
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
+        }
+        if STOPPED.load(Ordering::SeqCst) {
+            kill_tree(&mut child);
+            bail!("Stopped by you");
         }
         if started.elapsed() > timeout {
             kill_tree(&mut child);

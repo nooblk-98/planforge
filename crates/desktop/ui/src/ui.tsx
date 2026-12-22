@@ -1,0 +1,113 @@
+// The few controls the app needs, styled like T3 Code's.
+import { Dialog as Base } from "@base-ui/react/dialog";
+import { LoaderCircle } from "lucide-react";
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+
+export const cn = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
+
+const VARIANTS = {
+  primary: "bg-primary border-primary text-white shadow-xs hover:opacity-90",
+  outline: "border-input bg-popover shadow-xs hover:bg-accent",
+  ghost: "border-transparent hover:bg-accent",
+  muted: "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+};
+
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: keyof typeof VARIANTS;
+  size?: "sm" | "md" | "icon";
+};
+
+export function Button({ variant = "outline", size = "md", className, ...props }: ButtonProps) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border font-medium whitespace-nowrap transition active:scale-[0.97] disabled:pointer-events-none disabled:opacity-60 [&_svg]:size-4 [&_svg]:shrink-0",
+        size === "sm" && "h-7 px-2 text-xs",
+        size === "md" && "h-8 px-3 text-sm",
+        size === "icon" && "size-8",
+        VARIANTS[variant],
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <input
+      className={cn(
+        "h-8 w-full min-w-0 rounded-lg border border-input bg-popover px-2.5 text-sm outline-none placeholder:text-muted-foreground/70 focus:border-primary",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export function Segmented<T extends string>(props: {
+  value: T;
+  options: { value: T; label: ReactNode }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="inline-flex gap-0.5 rounded-lg border bg-muted p-0.5">
+      {props.options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          onClick={() => props.onChange(o.value)}
+          className={cn(
+            "flex h-6 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium [&_svg]:size-3.5",
+            props.value === o.value ? "bg-popover shadow-xs" : "text-muted-foreground",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export const Spinner = ({ className }: { className?: string }) => (
+  <LoaderCircle className={cn("size-4 animate-spin", className)} />
+);
+
+export const Dot = ({ tone }: { tone: "success" | "error" | "warning" | "running" | "idle" }) => (
+  <span
+    className={cn(
+      "inline-block size-1.5 shrink-0 rounded-full",
+      tone === "success" && "bg-success",
+      tone === "error" && "bg-error",
+      tone === "warning" && "bg-warning",
+      tone === "running" && "animate-pulse bg-primary",
+      tone === "idle" && "bg-muted-foreground/50",
+    )}
+  />
+);
+
+export function Dialog(props: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <Base.Root open={props.open} onOpenChange={(open) => !open && props.onClose()}>
+      <Base.Portal>
+        <Base.Backdrop className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs" />
+        <Base.Popup
+          className={cn(
+            "fixed top-[14vh] left-1/2 z-50 w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border bg-popover p-5 shadow-2xl outline-none",
+            props.className,
+          )}
+        >
+          <Base.Title className="m-0 mb-2 text-base font-semibold">{props.title}</Base.Title>
+          {props.children}
+        </Base.Popup>
+      </Base.Portal>
+    </Base.Root>
+  );
+}

@@ -1,0 +1,251 @@
+import { Check, ChevronDown, Circle, GitBranch, GitPullRequest, Lightbulb, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { api, CLI_NAMES, type PastRun, type Plan, type Stage } from "./api";
+import type { Session } from "./session";
+import { STAGES, TITLES, type Steps } from "./steps";
+import { Button, cn, Dot, Input, Spinner } from "./ui";
+import { clock } from "./util";
+
+const CARD = "rounded-xl border bg-card p-4";
+
+function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const running = STAGES.some((name) => steps[name].state === "running");
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [running]);
+
+  return (
+    <div className="overflow-hidden rounded-xl border bg-card py-1">
+      {STAGES.map((name) => {
+        const step = steps[name];
+        const agent = stages.find((s) => s.stage === name);
+        const spent = step.spent + (step.state === "running" ? now - step.since : 0);
+        const expanded = open === name || (open === null && step.state === "running");
+        return (
+          <div key={name} className={`step ${step.state}`}>
+            <button
+              type="button"
+              onClick={() => setOpen(expanded ? "" : name)}
+              className="flex h-9 w-full items-center gap-2.5 px-3 text-left hover:bg-accent"
+            >
+              <span className="grid size-4 shrink-0 place-items-center">
+                {step.state === "running" && <Spinner className="text-warning" />}
+                {step.state === "done" && <Check className="size-4 text-success" />}
+                {step.state === "failed" && <X className="size-4 text-error" />}
+                {step.state === "waiting" && <Circle className="size-3 text-muted-foreground/40" />}
+              </span>
+              <span className={cn("w-16 text-sm font-medium", step.state === "waiting" && "text-muted-foreground")}>
+                {TITLES[name]}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                {agent && CLI_NAMES[agent.cli]} · {agent?.model ?? "default"}
+              </span>
+              <span className="text-xs text-muted-foreground">{step.state === "done" ? "" : step.detail}</span>
+              <span className="w-9 text-right text-xs text-muted-foreground tabular-nums">
+                {step.state === "waiting" ? "" : clock(spent)}
+              </span>
+              <ChevronDown className={cn("size-3 text-muted-foreground", !expanded && "-rotate-90", !step.log.length && "invisible")} />
+            </button>
+            {expanded && step.log.length > 0 && (
+              <pre className="m-0 border-l border-border py-1 pl-4 font-mono text-xs whitespace-pre-wrap text-muted-foreground ml-5">
+                {step.log.join("\n")}
+              </pre>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PlanCard({ plan, children }: { plan: Plan; children?: React.ReactNode }) {
+  return (
+    <div className={CARD}>
+      <h3 className="m-0 mb-1 text-sm font-semibold">Plan</h3>
+      <p className="mt-0 mb-3 text-sm leading-relaxed">{plan.summary}</p>
+      {plan.tasks.map((task, i) => (
+        <div key={i} className="mb-3 flex gap-3">
+          <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-medium">{i + 1}</span>
+          <div className="min-w-0">
+            <div className="text-sm font-medium">{task.title}</div>
+            <p className="my-1 text-sm leading-relaxed text-muted-foreground">{task.instructions}</p>
+            {task.acceptance.map((item, j) => (
+              <div key={j} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                <Check className="mt-0.5 size-3 shrink-0" /> {item}
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+      {children}
+    </div>
+  );
+}
+
+type LiveProps = {
+  session: Session;
+  steps: Steps;
+  stages: Stage[];
+  busy: boolean;
+  onSession: (session: Session | null) => void;
+  onAct: (work: () => Promise<void>) => Promise<void>;
+  onChanges: () => void;
+};
+
+export function Live({ session, steps, stages, busy, onSession, onAct, onChanges }: LiveProps) {
+  const { plan, result, draft, published } = session;
+  const [saved, setSaved] = useState<string[]>([]);
+  return (
+    <>
+      <div className="max-w-[80%] self-end rounded-2xl bg-message px-3.5 py-2 text-sm whitespace-pre-wrap">{session.goal}</div>
+      <StepList steps={steps} stages={stages} />
+      {plan && (
+        <PlanCard plan={plan}>
+          {!session.approved && (
+            <div className="flex gap-2">
+              <Button
+                variant="primary"
+                disabled={busy}
+                onClick={() => {
+                  onSession({ ...session, approved: true });
+                  void onAct(async () => {
+                    const done = await api.execute();
+                    onSession({ ...session, approved: true, result: done });
+                    onChanges();
+                  });
+                }}
+              >
+                Approve and run
+              </Button>
+              <Button variant="ghost" disabled={busy} onClick={() => onSession(null)}>
+                Discard
+              </Button>
+            </div>
+          )}
+        </PlanCard>
+      )}
+      {result && (
+        <>
+          {result.lessons.map((lesson) => (
+            <div key={lesson} className={cn(CARD, "flex items-center gap-3 py-3")}>
+              <Lightbulb className="size-4 shrink-0 text-warning" />
+              <span className="flex-1 text-sm">
+                <b className="font-medium">Remember for this project?</b> {lesson}
+              </span>
+              <Button
+                size="sm"
+                disabled={saved.includes(lesson)}
+                onClick={() =>
+                  void onAct(async () => {
+                    await api.rememberLesson(session.path, lesson);
+                    setSaved([...saved, lesson]);
+                  })
+                }
+              >
+                {saved.includes(lesson) ? "Saved" : "Remember"}
+              </Button>
+            </div>
+          ))}
+          <div className={CARD}>
+            <h3 className="m-0 mb-2 flex items-center gap-2 text-sm font-semibold">
+              <GitPullRequest className="size-4" /> Publish
+            </h3>
+            <p className="my-1 flex items-center gap-1.5 text-sm">
+              <GitBranch className="size-3.5 text-muted-foreground" />
+              <code className="font-mono text-xs">{result.branch}</code>
+            </p>
+            <p className="my-1 text-xs break-all text-muted-foreground">
+              Files are in {result.worktree}. PlanForge never merges them.
+            </p>
+            {!result.canPublish && <p className="text-xs text-muted-foreground">No origin remote to publish to.</p>}
+            {result.canPublish && !draft && (
+              <Button
+                variant="primary"
+                className="mt-2"
+                disabled={busy}
+                onClick={() =>
+                  void onAct(async () => {
+                    const next = await api.draft();
+                    onSession({ ...session, draft: next });
+                  })
+                }
+              >
+                Write pull request
+              </Button>
+            )}
+            {draft && (
+              <div className="mt-2 flex flex-col gap-2">
+                <Input
+                  value={draft.title}
+                  disabled={!!published}
+                  onChange={(e) => onSession({ ...session, draft: { ...draft, title: e.target.value } })}
+                />
+                <textarea
+                  rows={6}
+                  value={draft.body}
+                  disabled={!!published}
+                  onChange={(e) => onSession({ ...session, draft: { ...draft, body: e.target.value } })}
+                  className="rounded-lg border border-input bg-popover p-2.5 text-sm outline-none focus:border-primary"
+                />
+                {!published && (
+                  <Button
+                    variant="primary"
+                    className="self-start"
+                    disabled={busy}
+                    onClick={() =>
+                      void onAct(async () => {
+                        const sent = await api.publish(draft);
+                        onSession({ ...session, published: sent });
+                      })
+                    }
+                  >
+                    Push branch and open pull request
+                  </Button>
+                )}
+              </div>
+            )}
+            {published?.url && <p className="text-sm break-all">Pull request: {published.url}</p>}
+            {published?.pushedOnly && (
+              <p className="text-sm text-error">Pushed, but could not open the pull request: {published.pushedOnly}</p>
+            )}
+            <p className="mt-3 mb-0 text-xs text-muted-foreground">
+              {(["claude", "opencode", "codex"] as const)
+                .filter((cli) => result.usage[cli].calls > 0)
+                .map((cli) => `${CLI_NAMES[cli]} ${result.usage[cli].calls} calls`)
+                .join(" · ")}
+            </p>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+export function Past({ run }: { run: PastRun }) {
+  return (
+    <>
+      <div className="max-w-[80%] self-end rounded-2xl bg-message px-3.5 py-2 text-sm whitespace-pre-wrap">{run.goal}</div>
+      <div className={cn(CARD, "flex items-center gap-2 py-3 text-sm")}>
+        <Dot tone={run.outcome === "passed" ? "success" : "error"} />
+        <b className="font-medium">{run.outcome === "passed" ? "Passed" : "Failed"}</b>
+        {run.seconds !== undefined && <span className="text-muted-foreground">in {clock(run.seconds * 1000)}</span>}
+        <span className="flex-1" />
+        <code className="font-mono text-xs text-muted-foreground">{run.branch}</code>
+      </div>
+      <PlanCard plan={run.plan}>
+        {run.tasks?.flatMap((task) =>
+          task.rejections.map((reason, i) => (
+            <p key={task.title + i} className="my-1 text-xs text-muted-foreground">
+              {task.title}: rejected, {reason}
+            </p>
+          )),
+        )}
+        {run.error && <p className="text-sm whitespace-pre-wrap text-error">{run.error}</p>}
+      </PlanCard>
+    </>
+  );
+}

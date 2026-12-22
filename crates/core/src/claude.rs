@@ -2,7 +2,7 @@
 //!
 //! PlanForge never reads, stores or sends Claude credentials. It starts the
 //! unmodified `claude` program, which uses the login from `claude auth login`.
-use crate::{process, stage::Agent, usage::Usage};
+use crate::{account::Model, process, stage::Agent, usage::Usage};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -44,6 +44,52 @@ impl Claude {
         Ok(status["loggedIn"].as_bool().unwrap_or(false))
     }
 
+    pub fn version(&self) -> Result<String> {
+        let mut cmd = self.command();
+        cmd.arg("--version");
+        let out = process::run(cmd, "", Duration::from_secs(30))?;
+        Ok(out
+            .stdout
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_owned())
+    }
+
+    /// The plan it is signed in with, or `None` when signed out.
+    pub fn account(&self) -> Result<Option<String>> {
+        let mut cmd = self.command();
+        cmd.args(["auth", "status", "--json"]);
+        let out = process::run(cmd, "", Duration::from_secs(30))?;
+        let status: Value = serde_json::from_str(&out.stdout)
+            .with_context(|| format!("unexpected `claude auth status` output: {}", out.stderr))?;
+        Ok(describe_account(&status))
+    }
+
+    /// Asks Claude Code for its model list the way the Agent SDK does. No prompt is
+    /// sent, so it spends nothing.
+    pub fn models(&self) -> Result<Vec<Model>> {
+        let mut cmd = self.command();
+        cmd.args(["-p", "--verbose"])
+            .args([
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+            ])
+            .args(["--setting-sources", "user", "--strict-mcp-config"]);
+        let request = r#"{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}"#;
+        let out = process::run(cmd, &format!("{request}\n"), Duration::from_secs(60))?;
+        let models = parse_models(&out.stdout);
+        if models.is_empty() {
+            bail!(
+                "Claude Code did not list its models. {}",
+                process::tail(out.stderr.trim(), 500)
+            );
+        }
+        Ok(models)
+    }
+
     /// Asks a question about `dir` and returns an answer that matches `schema`.
     /// Claude can only read here: writing is OpenCode's job.
     /// What the call spent is added to `usage`, even when it fails.
@@ -81,6 +127,41 @@ impl Claude {
     }
 }
 
+fn describe_account(status: &Value) -> Option<String> {
+    if !status["loggedIn"].as_bool().unwrap_or(false) {
+        return None;
+    }
+    Some(match status["subscriptionType"].as_str() {
+        Some(plan) if !plan.is_empty() => {
+            let mut name = plan.to_owned();
+            name[..1].make_ascii_uppercase();
+            format!("Claude {name} subscription")
+        }
+        _ => "Signed in".into(),
+    })
+}
+
+fn parse_models(stdout: &str) -> Vec<Model> {
+    stdout
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v["type"] == "control_response")
+        .and_then(|v| v["response"]["response"]["models"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        // "default" is what leaving the model unset already does.
+        .filter(|m| m["value"] != "default")
+        .filter_map(|m| {
+            let id = m["value"].as_str()?.to_owned();
+            Some(Model {
+                name: m["displayName"].as_str().unwrap_or(&id).to_owned(),
+                detail: m["description"].as_str().unwrap_or("").to_owned(),
+                id,
+            })
+        })
+        .collect()
+}
+
 fn add_usage(stdout: &str, usage: &mut Usage) {
     let Ok(result) = serde_json::from_str::<Value>(stdout.trim()) else {
         return;
@@ -108,6 +189,26 @@ fn parse_answer<T: DeserializeOwned>(stdout: &str) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_model_list_and_the_plan() {
+        let out = r#"{"type":"system"}
+{"type":"control_response","response":{"response":{"models":[{"value":"default"},{"value":"opus","displayName":"Opus","description":"big"}]}}}"#;
+        assert_eq!(
+            parse_models(out),
+            [Model {
+                id: "opus".into(),
+                name: "Opus".into(),
+                detail: "big".into()
+            }]
+        );
+        let status = serde_json::json!({"loggedIn": true, "subscriptionType": "max"});
+        assert_eq!(
+            describe_account(&status).as_deref(),
+            Some("Claude Max subscription")
+        );
+        assert_eq!(describe_account(&serde_json::json!({})), None);
+    }
 
     #[test]
     fn reports_claude_errors_such_as_usage_limits() {

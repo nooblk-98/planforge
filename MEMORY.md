@@ -21,8 +21,12 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - Stage skills live in `<data>/skills/<stage>/`, a Claude plugin folder (`--plugin-dir`) that OpenCode reads through
   `skills.paths`.
 
-- The owner wants both a CLI and a desktop GUI, in the manner of T3 Code (2026-12-22). The UI is our own CSS with
-  T3 Code's dark colors; no T3 files are copied.
+- The owner wants both a CLI and a desktop GUI, in the manner of T3 Code (2026-12-22). The UI follows
+  T3 Code's color tokens, layout and settings (Tailwind, Base UI, lucide); no T3 files are copied, because its screens
+  depend on its own server. The owner said on 2026-12-22 that reusing its UI is fine, with the MIT notice.
+- Any folder can be a project: the app asks, then runs `git init` with a first commit.
+- Model lists come from the CLIs: Claude's `initialize` control request (spends nothing), `opencode models`,
+  `codex debug models`. Sign-in comes from each CLI's own status command.
 
 - Codex 0.179.0 has no setting for an extra skills folder, so its prompt lists the stage's `SKILL.md` paths. Its
   flags were checked against `--help`; no signed-in Codex run has been made.

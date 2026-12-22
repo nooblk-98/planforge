@@ -1,0 +1,75 @@
+/*
+ * Color tokens and layout follow T3 Code (MIT, T3 Tools Inc.). See THIRD_PARTY_NOTICES.md.
+ */
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-primary: var(--primary);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-hover: var(--sidebar-hover);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-message: var(--message);
+  --color-success: var(--color-emerald-500);
+  --color-warning: var(--color-amber-500);
+  --color-error: var(--color-red-500);
+}
+
+:root {
+  color-scheme: light;
+  --background: #fdfdfd;
+  --foreground: var(--color-zinc-900);
+  --card: #fff;
+  --popover: #fff;
+  --primary: oklch(0.488 0.217 264);
+  --muted: var(--color-zinc-50);
+  --muted-foreground: var(--color-zinc-500);
+  --accent: var(--color-zinc-100);
+  --border: var(--color-zinc-200);
+  --input: var(--color-zinc-300);
+  --sidebar: var(--color-zinc-50);
+  --sidebar-hover: var(--color-zinc-100);
+  --sidebar-active: #fff;
+  --message: var(--color-zinc-100);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #000;
+  --foreground: var(--color-neutral-100);
+  --card: color-mix(in srgb, var(--color-neutral-950) 97%, #fff);
+  --popover: color-mix(in srgb, var(--color-neutral-950) 97%, #fff);
+  --primary: oklch(0.571 0.21 264);
+  --muted: rgb(255 255 255 / 3%);
+  --muted-foreground: var(--color-neutral-400);
+  --accent: rgb(255 255 255 / 5%);
+  --border: rgb(255 255 255 / 8%);
+  --input: rgb(255 255 255 / 11%);
+  --sidebar: color-mix(in srgb, var(--color-neutral-950) 97%, #fff);
+  --sidebar-hover: rgb(255 255 255 / 4%);
+  --sidebar-active: rgb(255 255 255 / 7%);
+  --message: color-mix(in srgb, var(--color-neutral-950) 92%, #fff);
+}
+
+@layer base {
+  * { border-color: var(--border); }
+  body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-sans); font-size: 14px; -webkit-font-smoothing: antialiased; }
+  button:not(:disabled) { cursor: pointer; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: var(--input); border-radius: 99px; }
+}

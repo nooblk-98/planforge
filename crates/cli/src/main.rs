@@ -175,6 +175,13 @@ fn main() -> Result<()> {
             timeout,
         } => {
             let timeout = Duration::from_secs(timeout * 60);
+            if !git::ready(&args.project)
+                && confirm(
+                    "This folder has no git history. Set up git here so runs can work on a copy?",
+                )?
+            {
+                git::prepare(&args.project.canonicalize()?)?;
+            }
             let repo = git::root(&args.project)?;
             let data = memory::data_dir();
             let memory = Memory::open(&data, &repo)?;
