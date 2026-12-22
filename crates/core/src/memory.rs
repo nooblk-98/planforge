@@ -64,7 +64,7 @@ impl Memory {
 }
 
 /// Folder name plus a stable hash of the path, so two repos named `api` stay separate.
-fn project_key(repo: &Path) -> String {
+pub(crate) fn project_key(repo: &Path) -> String {
     let full = repo.to_string_lossy().replace('\\', "/");
     let full = if cfg!(windows) {
         full.to_lowercase()

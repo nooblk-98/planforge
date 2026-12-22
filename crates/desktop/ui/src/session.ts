@@ -7,6 +7,8 @@ export type Session = {
   /** Earlier messages of this conversation and their answers. */
   history: Turn[];
   files: string[];
+  /** The branch of an earlier run of this conversation that is not in the folder yet. */
+  pending?: string;
   plan?: Plan;
   approved?: boolean;
   result?: Result;

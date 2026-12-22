@@ -5,7 +5,7 @@ use crate::{
     memory::Memory,
     process,
     publish::Draft,
-    stage::{Agent, Agents, Cli},
+    stage::{Agent, Agents, Cli, Stage},
     usage::Totals,
 };
 use anyhow::{bail, Context, Result};
@@ -33,6 +33,12 @@ pub struct Task {
 pub struct Plan {
     pub summary: String,
     pub tasks: Vec<Task>,
+    /// The planner does it itself: a small change that needs no separate coder or review.
+    #[serde(default)]
+    pub direct: bool,
+    /// Something to do to the user's folder, on their click: `apply` or `commit`.
+    #[serde(default)]
+    pub action: String,
     /// The reply to a message that asked for no change. There are no tasks then.
     #[serde(default)]
     pub answer: String,
@@ -71,14 +77,33 @@ struct TaskResult {
 pub enum Event {
     Planning,
     SettingUp,
-    Coding { task: usize, attempt: u32 },
-    Testing { task: usize },
-    Reviewing { task: usize },
-    Rejected { task: usize, feedback: String },
-    Committed { task: usize },
+    Coding {
+        task: usize,
+        attempt: u32,
+    },
+    Testing {
+        task: usize,
+    },
+    Reviewing {
+        task: usize,
+    },
+    Rejected {
+        task: usize,
+        feedback: String,
+    },
+    Committed {
+        task: usize,
+    },
     Learning,
     Describing,
-    Warning { message: String },
+    Warning {
+        message: String,
+    },
+    /// One thing an agent did, such as reading a file or running a command.
+    Activity {
+        stage: Stage,
+        text: String,
+    },
 }
 
 pub struct Finished {
@@ -129,20 +154,31 @@ impl Pipeline<'_> {
              First decide what the message is. A greeting, a question, a request to explain or look something \
              up, or anything else that needs no file to change is not a task: put your reply to the user in \
              `answer`, in plain conversational text, and leave `tasks` empty. Read only what the reply needs.\n\
-             Otherwise leave `answer` empty and read the code. Split the change into the fewest small tasks that \
-             can each be coded, tested and reviewed alone, in order. Another model writes the code and sees \
-             only one task at a time, so give each task exact file paths, function names and behaviour. \
-             Acceptance items must be checkable.\n\n\
+             If the user asks to merge, apply or bring the last result into their folder, or to commit, set `action` \
+             to `apply` or `commit`, leave `tasks` empty and say in `answer` what the button under your reply will do. \
+             Never plan git commands as tasks.\n\
+             Otherwise leave `answer` empty and read the code. If the change is small and clear, such as a few \
+             lines in one or two files, set `direct` to true with one task: you will make it yourself. For anything \
+             larger set `direct` to false and split it into the fewest small tasks that can each be coded, tested \
+             and reviewed alone, in order. Another model writes the code and sees only one task at a time, so give \
+             each task exact file paths, function names and behaviour. Acceptance items must be checkable.\n\n\
              # Goal\n{goal}\n\n{context}{}",
             self.memory_section()?
         );
-        let mut plan: Plan = self.ask(&self.repo, &self.agents.plan, prompt, &plan_schema())?;
+        let mut plan: Plan = self.ask(
+            &self.repo,
+            Stage::Plan,
+            &self.agents.plan,
+            prompt,
+            &plan_schema(),
+        )?;
         // A planner that explains itself in the summary still gets its words shown.
         if plan.tasks.is_empty() && plan.answer.trim().is_empty() {
             plan.answer = std::mem::take(&mut plan.summary);
         }
         if !plan.tasks.is_empty() {
             plan.answer.clear();
+            plan.action.clear();
         }
         Ok(plan)
     }
@@ -159,6 +195,7 @@ impl Pipeline<'_> {
         plan: &Plan,
         approve: &dyn Fn(Approval) -> bool,
     ) -> Result<Finished> {
+        git::snapshot(&self.repo)?;
         if !git::changes(&self.repo)?.is_empty() {
             (self.on_event)(Event::Warning {
                 message: "uncommitted changes in your repo are not part of this run".into(),
@@ -253,6 +290,7 @@ impl Pipeline<'_> {
         );
         let draft = self.ask(
             &finished.worktree,
+            Stage::Publish,
             &self.agents.publish,
             prompt,
             &draft_schema(),
@@ -280,7 +318,7 @@ impl Pipeline<'_> {
                 rejections: Vec::new(),
             });
             let result = results.last_mut().expect("just pushed");
-            self.run_task(index + 1, task, dir, result, approve)?;
+            self.run_task(index + 1, task, dir, result, approve, plan.direct)?;
         }
         Ok(())
     }
@@ -317,6 +355,7 @@ impl Pipeline<'_> {
         dir: &Path,
         result: &mut TaskResult,
         approve: &dyn Fn(Approval) -> bool,
+        direct: bool,
     ) -> Result<()> {
         let mut feedback = String::new();
         for attempt in 1..=MAX_RETRIES + 1 {
@@ -325,9 +364,15 @@ impl Pipeline<'_> {
                 attempt,
             });
             result.attempts = attempt;
-            self.code(dir, self.coding_prompt(task, &feedback)?)?;
+            // A small change is made by the planner's own agent.
+            let agent = if direct {
+                &self.agents.plan
+            } else {
+                &self.agents.work
+            };
+            self.code(dir, agent, self.coding_prompt(task, &feedback)?)?;
 
-            feedback = match self.check(number, task, dir)? {
+            feedback = match self.check(number, task, dir, direct)? {
                 None => {
                     let diff = git::staged_diff(dir)?;
                     let approval = Approval {
@@ -366,21 +411,23 @@ impl Pipeline<'_> {
     fn ask<T: DeserializeOwned>(
         &self,
         dir: &Path,
+        stage: Stage,
         agent: &Agent,
         prompt: String,
         schema: &Value,
     ) -> Result<T> {
         let prompt = with_skills(prompt, agent);
         let mut totals = self.usage.get();
+        let say = |text| (self.on_event)(Event::Activity { stage, text });
         let answer = match agent.cli {
             Cli::Claude => {
                 let claude = self.clis.claude.as_ref().context(MISSING)?;
-                claude.ask(dir, agent, &prompt, schema, &mut totals.claude)
+                claude.ask(dir, agent, &prompt, schema, &mut totals.claude, &say)
             }
             Cli::Codex => {
                 let codex = self.clis.codex.as_ref().context(MISSING)?;
                 codex
-                    .ask(dir, agent, &prompt, schema, &mut totals.codex)
+                    .ask(dir, agent, &prompt, schema, &mut totals.codex, &say)
                     .and_then(|text| {
                         serde_json::from_str(&text)
                             .context("Codex did not return a structured answer")
@@ -393,7 +440,7 @@ impl Pipeline<'_> {
                      with no other text:\n{schema}"
                 );
                 opencode
-                    .ask(dir, agent, &prompt, &mut totals.opencode)
+                    .ask(dir, agent, &prompt, &mut totals.opencode, &say)
                     .and_then(|text| parse_object(&text))
             }
         };
@@ -401,22 +448,27 @@ impl Pipeline<'_> {
         answer
     }
 
-    fn code(&self, dir: &Path, prompt: String) -> Result<String> {
-        let agent = &self.agents.work;
+    fn code(&self, dir: &Path, agent: &Agent, prompt: String) -> Result<String> {
         let prompt = with_skills(prompt, agent);
         let mut totals = self.usage.get();
+        let say = |text| {
+            (self.on_event)(Event::Activity {
+                stage: Stage::Work,
+                text,
+            })
+        };
         let answer = match agent.cli {
             Cli::OpenCode => {
                 let opencode = self.clis.opencode.as_ref().context(MISSING)?;
-                opencode.code(dir, agent, &prompt, &mut totals.opencode)
+                opencode.code(dir, agent, &prompt, &mut totals.opencode, &say)
             }
             Cli::Codex => {
                 let codex = self.clis.codex.as_ref().context(MISSING)?;
-                codex.code(dir, agent, &prompt, &mut totals.codex)
+                codex.code(dir, agent, &prompt, &mut totals.codex, &say)
             }
             Cli::Claude => {
                 let claude = self.clis.claude.as_ref().context(MISSING)?;
-                claude.code(dir, agent, &prompt, &mut totals.claude)
+                claude.code(dir, agent, &prompt, &mut totals.claude, &say)
             }
         };
         self.usage.set(totals);
@@ -424,7 +476,13 @@ impl Pipeline<'_> {
     }
 
     /// `None` means accepted. Tests run before Claude, so broken code costs no Claude usage.
-    fn check(&self, number: usize, task: &Task, dir: &Path) -> Result<Option<String>> {
+    fn check(
+        &self,
+        number: usize,
+        task: &Task,
+        dir: &Path,
+        direct: bool,
+    ) -> Result<Option<String>> {
         if git::staged_diff(dir)?.trim().is_empty() {
             return Ok(Some("No files were changed.".into()));
         }
@@ -444,6 +502,9 @@ impl Pipeline<'_> {
                 "The change is too large to review ({length} characters). Remove generated files or add them to .gitignore."
             )));
         }
+        if direct {
+            return Ok(None);
+        }
         (self.on_event)(Event::Reviewing { task: number });
         let prompt = format!(
             "Review this diff against its task. Approve only if every acceptance item is met and there is no \
@@ -452,7 +513,13 @@ impl Pipeline<'_> {
              # Task\n{}\n\n# Diff\n{diff}",
             describe(task)
         );
-        let review: Review = self.ask(dir, &self.agents.review, prompt, &review_schema())?;
+        let review: Review = self.ask(
+            dir,
+            Stage::Review,
+            &self.agents.review,
+            prompt,
+            &review_schema(),
+        )?;
         Ok((!review.approved).then_some(review.feedback))
     }
 
@@ -499,7 +566,13 @@ impl Pipeline<'_> {
             self.memory_section()?
         );
         Ok(self
-            .ask::<Lessons>(dir, &self.agents.review, prompt, &lessons_schema())?
+            .ask::<Lessons>(
+                dir,
+                Stage::Review,
+                &self.agents.review,
+                prompt,
+                &lessons_schema(),
+            )?
             .lessons)
     }
 }
@@ -570,9 +643,11 @@ fn describe(task: &Task) -> String {
 }
 
 fn plan_schema() -> Value {
-    json!({"type":"object","required":["summary","tasks","answer"],"properties":{
+    json!({"type":"object","required":["summary","tasks","answer","direct","action"],"properties":{
         "summary":{"type":"string"},
         "answer":{"type":"string"},
+        "direct":{"type":"boolean"},
+        "action":{"type":"string","enum":["","apply","commit"]},
         "tasks":{"type":"array","items":{"type":"object","required":["title","instructions","acceptance"],
             "properties":{"title":{"type":"string"},"instructions":{"type":"string"},
                 "acceptance":{"type":"array","items":{"type":"string"}}}}}}})

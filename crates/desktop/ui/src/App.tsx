@@ -1,24 +1,43 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FileDiff, FolderPlus, PanelLeft, PanelRight } from "lucide-react";
+import { FolderPlus, PanelLeft, PanelRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStatuses } from "./agents";
-import { api, type Approval, type PastRun, type Permission, type Project, type Stage, type Turn } from "./api";
+import {
+  api,
+  type Approval,
+  type PastRun,
+  type Permission,
+  type Project,
+  type ProjectInfo,
+  type Stage,
+  type Turn,
+} from "./api";
 import { Composer } from "./Composer";
-import { parseDiff, totals } from "./diff";
+import { parseDiff } from "./diff";
 import { DiffPanel } from "./DiffPanel";
 import { Projects } from "./Projects";
+import { RunPanel } from "./RunPanel";
 import { Search } from "./Search";
 import type { Session } from "./session";
 import { Settings, SettingsNav, type Section } from "./Settings";
 import { Sidebar } from "./Sidebar";
-import { apply, freshSteps, settle, type RunEvent, type Steps } from "./steps";
+import { addLine, apply, feedLine, freshSteps, settle, type Line, type RunEvent, type Steps } from "./steps";
 import { Live, Past } from "./Thread";
 import { Button, Dialog } from "./ui";
 import { useUpdate } from "./update";
 import { folderName, titleOf, useTheme } from "./util";
 
 type Page = "thread" | "projects" | "settings";
+
+/** What a finished message came to, so the next one knows. */
+function replyOf({ plan, result }: Session) {
+  if (!plan) return "That did not finish.";
+  if (!plan.tasks.length) return plan.answer;
+  if (!result) return `Planned, but not run: ${plan.summary}`;
+  const files = parseDiff(result.diff).map((f) => f.name);
+  return `Done: ${plan.summary}\nChanged: ${files.join(", ")}`;
+}
 
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -29,6 +48,10 @@ export function App() {
   const [past, setPast] = useState<PastRun | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [steps, setSteps] = useState<Steps>(freshSteps);
+  const [feed, setFeed] = useState<Line[]>([]);
+  const [applied, setApplied] = useState<string[]>([]);
+  const [info, setInfo] = useState<ProjectInfo | null>(null);
+  const [panel, setPanel] = useState(() => localStorage.getItem("panel") !== "hidden");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState(false);
@@ -55,9 +78,11 @@ export function App() {
 
   useEffect(() => {
     refresh().catch((e) => setError(String(e)));
-    const stop = listen<RunEvent>("run-event", ({ payload }) =>
-      setSteps((current) => apply(current, payload, tasks.current)),
-    );
+    const stop = listen<RunEvent>("run-event", ({ payload }) => {
+      setSteps((current) => apply(current, payload, tasks.current));
+      const line = feedLine(payload, tasks.current);
+      if (line) setFeed((current) => addLine(current, line));
+    });
     const stopApprovals = listen<Approval>("approval", ({ payload }) => setApproval(payload));
     api.permission().then(setPermission, () => {});
     return () => {
@@ -90,28 +115,54 @@ export function App() {
     setup: string,
     files: string[],
     history: Turn[],
+    followUp: boolean,
+    pending?: string,
   ) => {
     tasks.current = 0;
     setSteps(freshSteps());
-    setSession({ path: project.path, goal, history, files });
+    setFeed([]);
+    const asked = { path: project.path, goal, history, files, pending };
+    setSession(asked);
     setPast(null);
     setChanges(false);
     void act(async () => {
-      const plan = await api.plan(project.path, goal, test, setup, history, files);
+      const plan = await api.plan(project.path, goal, test, setup, history, files, followUp);
       tasks.current = plan.tasks.length;
-      setSession({ path: project.path, goal, history, files, plan });
+      setSession({ ...asked, plan });
       if (permission !== "uninterrupted" || !plan.tasks.length) return;
-      const approved = { path: project.path, goal, history, files, plan, approved: true };
+      const approved = { ...asked, plan, approved: true };
       setSession(approved);
       const result = await api.execute();
       setSession({ ...approved, result });
-      setChanges(true);
       // Writing the pull request sends nothing. Pushing it still takes a click.
       if (result.canPublish) setSession({ ...approved, result, draft: await api.draft() });
     });
   };
 
   useEffect(() => localStorage.setItem("sidebar", sidebar ? "shown" : "hidden"), [sidebar]);
+
+  useEffect(() => localStorage.setItem("panel", panel ? "shown" : "hidden"), [panel]);
+
+  // The folder's branch and uncommitted changes, read again after anything that may change them.
+  const readInfo = useCallback(() => {
+    if (!selected) return setInfo(null);
+    api.projectInfo(selected).then(setInfo, () => setInfo(null));
+  }, [selected]);
+  useEffect(readInfo, [readInfo, busy, past]);
+
+  const applyBranch = (branch: string) => {
+    if (!selected) return;
+    void act(async () => {
+      await api.applyRun(selected, branch);
+      setApplied((current) => [...current, branch]);
+    });
+  };
+  const commit = (message: string) => {
+    if (selected) void act(() => api.commitFolder(selected, message));
+  };
+  const openFolder = () => {
+    if (selected) void api.openFolder(selected).catch((e) => setError(String(e)));
+  };
 
   const openProject = (path: string) => {
     setSelected(path);
@@ -177,8 +228,9 @@ export function App() {
   // The run on screen belongs to one project; "New" shows an empty thread instead.
   const live = !past && !composing && session?.path === selected ? session : null;
   const diff = approval?.diff ?? live?.result?.diff;
+  // What the Merge button would merge: the run on screen, or the last one of this chat.
+  const branch = past ? (past.outcome === "passed" ? past.branch : undefined) : (live?.result?.branch ?? live?.pending);
   const files = useMemo(() => (diff ? parseDiff(diff) : []), [diff]);
-  const sum = totals(files);
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -217,11 +269,17 @@ export function App() {
               {folderName(project.path)}
             </span>
             <span className="flex-1" />
-            {diff && (
-              <Button variant="ghost" size="sm" onClick={() => setChanges(!changes)}>
-                <PanelRight /> Changes
-              </Button>
-            )}
+            <Button
+              variant="muted"
+              size="icon"
+              title="Show or hide the run panel"
+              onClick={() => {
+                setChanges(false);
+                setPanel(changes || !panel);
+              }}
+            >
+              <PanelRight />
+            </Button>
           </header>
         )}
 
@@ -270,9 +328,12 @@ export function App() {
               ) : live ? (
                 <Live
                   session={live}
-                  steps={steps}
-                  stages={stages}
+                  feed={feed}
                   busy={busy}
+                  applied={applied}
+                  onApply={applyBranch}
+                  onCommit={() => commit(live.goal.length < 60 ? live.goal : "Update")}
+                  onOpenFolder={openFolder}
                   onSession={(next) => {
                     setSession(next);
                     if (!next) setComposing(true);
@@ -293,6 +354,8 @@ export function App() {
                       project.setup,
                       live.files,
                       live.history,
+                      true,
+                      live.pending,
                     )
                   }
                 />
@@ -315,20 +378,6 @@ export function App() {
             </Button>
           </div>
         )}
-        {page === "thread" && project && files.length > 0 && !changes && (
-          <button
-            type="button"
-            onClick={() => setChanges(true)}
-            className="mx-auto mb-1.5 flex w-[min(46rem,calc(100%-2rem))] items-center gap-2 rounded-lg border bg-card px-3 py-1.5 text-xs hover:bg-accent"
-          >
-            <FileDiff className="size-3.5 text-muted-foreground" />
-            {files.length} {files.length === 1 ? "file" : "files"} changed
-            <span className="text-success tabular-nums">+{sum.added}</span>
-            <span className="text-error tabular-nums">-{sum.removed}</span>
-            <span className="flex-1" />
-            <span className="text-muted-foreground">Review changes</span>
-          </button>
-        )}
         {page === "thread" && project && (
           <Composer
             project={project}
@@ -346,19 +395,33 @@ export function App() {
             onProject={openProject}
             onAddProject={addProject}
             onPlan={(p, goal, test, setup, files) => {
-              // A message sent under an answer carries the conversation on.
-              const chat = live?.plan && !live.plan.tasks.length ? live : null;
-              const history = chat
-                ? [...chat.history, { message: chat.goal, reply: chat.plan!.answer }]
-                : [];
+              // A message in an open chat carries the conversation on, runs included.
+              const chat = live && p.path === live.path ? live : null;
+              const history = chat ? [...chat.history, { message: chat.goal, reply: replyOf(chat) }] : [];
+              const last = chat?.result?.branch ?? chat?.pending;
               setComposing(false);
-              startPlan(p, goal, test, setup, files, history);
+              startPlan(p, goal, test, setup, files, history, !!chat, last && applied.includes(last) ? undefined : last);
             }}
           />
         )}
       </main>
 
-      {page === "thread" && changes && diff && <DiffPanel diff={diff} onClose={() => setChanges(false)} />}
+      {page === "thread" && project && changes && diff && <DiffPanel diff={diff} onClose={() => setChanges(false)} />}
+      {page === "thread" && project && panel && !(changes && diff) && (
+        <RunPanel
+          steps={live ? steps : null}
+          stages={stages}
+          busy={busy}
+          branch={branch}
+          applied={!!branch && applied.includes(branch)}
+          info={info}
+          changedFiles={files.length}
+          onApply={applyBranch}
+          onCommit={commit}
+          onChanges={() => setChanges(true)}
+          onOpenFolder={openFolder}
+        />
+      )}
 
       <Search
         open={search}
@@ -373,11 +436,10 @@ export function App() {
         onSettings={openSettings}
       />
 
-      <Dialog open={!!toSetUp} title="Set up git in this folder?" onClose={() => setToSetUp(null)}>
+      <Dialog open={!!toSetUp} title="Make the first commit?" onClose={() => setToSetUp(null)}>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          <b className="font-medium break-all text-foreground">{toSetUp}</b> has no git history. PlanForge needs one so
-          each run works on a copy and your files stay as they are. It runs <code>git init</code> and saves a first
-          commit on this computer. Nothing is uploaded.
+          <b className="font-medium break-all text-foreground">{toSetUp}</b> is a git repository with no commit yet.
+          Each run works on a copy, which needs one commit of what is there now. It stays on this computer.
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setToSetUp(null)}>
@@ -391,7 +453,7 @@ export function App() {
               void add(folder, true);
             }}
           >
-            Set up and add
+            Commit and add
           </Button>
         </div>
       </Dialog>

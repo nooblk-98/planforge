@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0
+- Watch the agents work: every file read, search, command and edit appears in the chat as it happens.
+- A panel on the right shows the four stages, with buttons to merge the changes into your folder and to commit.
+- When a run finishes, "Apply to my folder" puts the changes into your project. No terminal needed.
+- Keep chatting: the next message stays in the same conversation and builds on the last run.
+- Folders no longer need git. PlanForge keeps its history in its own data folder and adds nothing to yours.
+- The planner decides what a message needs: an answer, a small edit it makes itself, merging or committing
+  (you press the button), or the full plan, code and review.
+
 ## 0.8.1
 - Fixed: adding a folder could set up git in a folder above it, such as Documents, and try to commit everything
   there. Setup now stays inside the folder you choose, refuses your home, Documents, Desktop, Downloads, drives,

@@ -4,6 +4,7 @@
 //! unmodified `claude` program, which uses the login from `claude auth login`.
 use crate::{
     account::{sorted_efforts, Model},
+    activity::Activity,
     process,
     stage::Agent,
     usage::Usage,
@@ -103,10 +104,11 @@ impl Claude {
         agent: &Agent,
         prompt: &str,
         usage: &mut Usage,
+        say: &dyn Fn(String),
     ) -> Result<String> {
         let mut cmd = self.command();
         cmd.current_dir(dir)
-            .args(["-p", "--output-format", "json"])
+            .args(["-p", "--output-format", "stream-json", "--verbose"])
             .args(["--permission-mode", "acceptEdits"])
             .args(["--tools", "Read,Glob,Grep,Edit,Write,Bash,Skill"])
             .args(["--allowedTools", "Skill", "Bash"])
@@ -125,7 +127,10 @@ impl Claude {
         }
         choose(&mut cmd, agent);
         usage.calls += 1;
-        let out = process::run(cmd, prompt, self.timeout)?;
+        let mut activity = Activity::new(dir);
+        let out = process::watch(cmd, prompt, self.timeout, &mut |line| {
+            activity.claude(line).into_iter().for_each(say)
+        })?;
         add_usage(&out.stdout, usage);
         parse_text(&out.stdout)
             .with_context(|| format!("Claude failed. {}", process::tail(out.stderr.trim(), 2000)))
@@ -141,10 +146,11 @@ impl Claude {
         prompt: &str,
         schema: &Value,
         usage: &mut Usage,
+        say: &dyn Fn(String),
     ) -> Result<T> {
         let mut cmd = self.command();
         cmd.current_dir(dir)
-            .args(["-p", "--output-format", "json"])
+            .args(["-p", "--output-format", "stream-json", "--verbose"])
             // `Skill` only loads instructions: it adds no way to write or run anything.
             .args(["--tools", "Read,Glob,Grep,Skill"])
             .args(["--allowedTools", "Skill"])
@@ -159,7 +165,10 @@ impl Claude {
             cmd.arg("--add-dir").arg(skills.skills_dir());
         }
         usage.calls += 1;
-        let out = process::run(cmd, prompt, self.timeout)?;
+        let mut activity = Activity::new(dir);
+        let out = process::watch(cmd, prompt, self.timeout, &mut |line| {
+            activity.claude(line).into_iter().for_each(say)
+        })?;
         add_usage(&out.stdout, usage);
         parse_answer(&out.stdout)
             .with_context(|| format!("Claude failed. {}", process::tail(out.stderr.trim(), 2000)))
@@ -222,7 +231,7 @@ fn parse_models(stdout: &str) -> Vec<Model> {
 }
 
 fn add_usage(stdout: &str, usage: &mut Usage) {
-    let Ok(result) = serde_json::from_str::<Value>(stdout.trim()) else {
+    let Ok(result) = final_event(stdout) else {
         return;
     };
     let tokens = |name: &str| result["usage"][name].as_u64().unwrap_or(0);
@@ -244,8 +253,18 @@ fn edit_rule(dir: &Path) -> String {
     format!("Edit(//{}/**)", path.trim_start_matches('/'))
 }
 
+/// The `result` event that ends the stream.
+fn final_event(stdout: &str) -> Result<Value> {
+    stdout
+        .lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v["type"] == "result")
+        .context("Claude returned no result")
+}
+
 fn parse_result(stdout: &str) -> Result<Value> {
-    let result: Value = serde_json::from_str(stdout.trim()).context("Claude returned no JSON")?;
+    let result = final_event(stdout)?;
     if result["is_error"].as_bool().unwrap_or(false) {
         bail!("{}", result["result"].as_str().unwrap_or("unknown error"));
     }

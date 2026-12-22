@@ -6,7 +6,14 @@ export type RunEvent =
   | { type: "coding"; task: number; attempt: number }
   | { type: "testing" | "reviewing" | "committed"; task: number }
   | { type: "rejected"; task: number; feedback: string }
-  | { type: "warning"; message: string };
+  | { type: "warning"; message: string }
+  | { type: "activity"; stage: StageName; text: string };
+
+/** One line of the live feed under the message. */
+export type Line = { stage: StageName; text: string };
+
+/** How many lines are kept, so a long run does not slow the window down. */
+const KEPT = 500;
 
 export type State = "waiting" | "running" | "done" | "failed";
 export type Step = { state: State; detail: string; since: number; spent: number; log: string[] };
@@ -32,6 +39,21 @@ export function settle(steps: Steps, ok: boolean, now = Date.now()): Steps {
   return next;
 }
 
+/** What an event adds to the live feed, if anything. */
+export function feedLine(event: RunEvent, tasks: number): Line | null {
+  if (event.type === "activity") return { stage: event.stage, text: event.text };
+  const steps = apply(freshSteps(), event, tasks);
+  if (event.type === "rejected") return { stage: "review", text: `Rejected: ${event.feedback}` };
+  if (event.type === "committed") return { stage: "work", text: `Committed task ${event.task}/${tasks}` };
+  for (const stage of STAGES) {
+    const [text] = steps[stage].log;
+    if (text) return { stage, text };
+  }
+  return null;
+}
+
+export const addLine = (feed: Line[], line: Line) => [...feed, line].slice(-KEPT);
+
 export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.now()): Steps {
   const next = { ...steps };
   const run = (name: StageName, detail: string, line: string) => {
@@ -44,6 +66,11 @@ export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.n
   const of = (task: number) => `task ${task}/${tasks}`;
 
   switch (event.type) {
+    case "activity": {
+      const step = next[event.stage];
+      next[event.stage] = { ...step, log: [...step.log, event.text].slice(-KEPT) };
+      break;
+    }
     case "planning":
       run("plan", "reading the code", "Reading the code and planning");
       break;

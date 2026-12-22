@@ -1,8 +1,9 @@
 //! Runs a child process with a prompt on stdin, captured output and a time limit.
 use anyhow::{bail, Context, Result};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -31,7 +32,17 @@ pub fn resume() {
 
 /// Prompts go through stdin, never argv: Windows limits a command line to 32k
 /// characters and Rust refuses to pass newlines to `.cmd` files.
-pub fn run(mut cmd: Command, stdin: &str, timeout: Duration) -> Result<Output> {
+pub fn run(cmd: Command, stdin: &str, timeout: Duration) -> Result<Output> {
+    watch(cmd, stdin, timeout, &mut |_| {})
+}
+
+/// Like `run`, handing over each line of standard output as soon as it is written.
+pub fn watch(
+    mut cmd: Command,
+    stdin: &str,
+    timeout: Duration,
+    on_line: &mut dyn FnMut(&str),
+) -> Result<Output> {
     let name = cmd.get_program().to_string_lossy().into_owned();
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -45,11 +56,13 @@ pub fn run(mut cmd: Command, stdin: &str, timeout: Duration) -> Result<Output> {
     let text = stdin.to_owned();
     // The child may exit without reading everything, so a write error is not a failure.
     thread::spawn(move || drop(input.write_all(text.as_bytes())));
-    let out = reader(child.stdout.take().expect("piped stdout"));
+    let (lines, incoming) = mpsc::channel();
+    let out = line_reader(child.stdout.take().expect("piped stdout"), lines);
     let err = reader(child.stderr.take().expect("piped stderr"));
 
     let started = Instant::now();
     let status = loop {
+        incoming.try_iter().for_each(|line| on_line(&line));
         if let Some(status) = child.try_wait()? {
             break status;
         }
@@ -66,9 +79,11 @@ pub fn run(mut cmd: Command, stdin: &str, timeout: Duration) -> Result<Output> {
         }
         thread::sleep(Duration::from_millis(50));
     };
+    let stdout = out.join().unwrap_or_default();
+    incoming.try_iter().for_each(|line| on_line(&line));
     Ok(Output {
         success: status.success(),
-        stdout: out.join().unwrap_or_default(),
+        stdout,
         stderr: err.join().unwrap_or_default(),
     })
 }
@@ -78,6 +93,27 @@ fn reader(mut from: impl Read + Send + 'static) -> thread::JoinHandle<String> {
         let mut bytes = Vec::new();
         let _ = from.read_to_end(&mut bytes);
         String::from_utf8_lossy(&bytes).into_owned()
+    })
+}
+
+fn line_reader(
+    from: impl Read + Send + 'static,
+    lines: mpsc::Sender<String>,
+) -> thread::JoinHandle<String> {
+    thread::spawn(move || {
+        let mut from = BufReader::new(from);
+        let mut all = String::new();
+        let mut bytes = Vec::new();
+        while from
+            .read_until(b'\n', &mut bytes)
+            .is_ok_and(|read| read > 0)
+        {
+            let line = String::from_utf8_lossy(&bytes);
+            all += &line;
+            let _ = lines.send(line.trim_end().to_owned());
+            bytes.clear();
+        }
+        all
     })
 }
 

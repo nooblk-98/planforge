@@ -27,7 +27,7 @@ First, the owner's own use. Publishing comes later and depends on the rules in `
 - Agents other than Claude Code, OpenCode and Codex.
 - A new coding agent, model gateway or token resale.
 - A Claude login inside the app.
-- Merging for the user, or pushing without their yes.
+- Merging or pushing without the user's click or yes.
 - Mobile apps, team accounts and cloud hosting.
 
 ## How it works

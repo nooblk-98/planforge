@@ -1,0 +1,124 @@
+//! The git side of a run against real folders. No agents, so it runs on Windows too.
+use planforge_core::git;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+fn run_git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+/// What a run does to a folder: a worktree on its own branch, with one committed change.
+fn a_run(repo: &Path, worktree: &Path, branch: &str, file: &str, text: &str) {
+    git::snapshot(repo).unwrap();
+    assert_eq!(git::changes(repo).unwrap(), "");
+    git::add_worktree(repo, worktree, branch).unwrap();
+    fs::write(worktree.join(file), text).unwrap();
+    git::staged_diff(worktree).unwrap();
+    git::commit(worktree, "task").unwrap();
+}
+
+/// One test, because the data folder is set through the environment.
+#[test]
+fn folders_with_and_without_git() {
+    let temp = tempfile::tempdir().unwrap();
+    std::env::set_var("PLANFORGE_HOME", temp.path().join("data"));
+
+    // A folder without git stays without it.
+    let plain = temp.path().join("snake game");
+    fs::create_dir_all(&plain).unwrap();
+    fs::write(plain.join("notes.txt"), "mine\r\n").unwrap();
+    fs::write(plain.join(".env"), "SECRET=1").unwrap();
+    let repo = git::prepare(&plain).unwrap();
+    assert!(!plain.join(".git").exists() && !plain.join(".gitignore").exists());
+    assert!(git::is_plain(&repo));
+    assert!(git::usable(&plain).unwrap().is_some());
+    // Secrets are never taken in.
+    assert_eq!(git::files(&repo).unwrap(), ["notes.txt"]);
+
+    let first = temp.path().join("run1");
+    a_run(&repo, &first, "planforge/1", "index.html", "<canvas>\n");
+    assert!(!plain.join("index.html").exists());
+
+    // A follow-up starts from the run that is not applied yet.
+    let second = temp.path().join("run2");
+    git::add_worktree(&first, &second, "planforge/2").unwrap();
+    assert!(second.join("index.html").exists());
+    fs::write(second.join("game.js"), "go()\n").unwrap();
+    git::staged_diff(&second).unwrap();
+    git::commit(&second, "more").unwrap();
+
+    // The user edits their folder before applying.
+    fs::write(plain.join("notes.txt"), "mine, edited\r\n").unwrap();
+    git::apply(&repo, "planforge/2").unwrap();
+    assert_eq!(
+        fs::read_to_string(plain.join("index.html")).unwrap(),
+        "<canvas>\n"
+    );
+    assert_eq!(fs::read_to_string(plain.join("game.js")).unwrap(), "go()\n");
+    assert_eq!(
+        fs::read_to_string(plain.join("notes.txt")).unwrap(),
+        "mine, edited\r\n"
+    );
+    assert!(!plain.join(".git").exists());
+
+    // A clash leaves the folder as the user had it.
+    let third = temp.path().join("run3");
+    a_run(&repo, &third, "planforge/3", "game.js", "theirs()\n");
+    fs::write(plain.join("game.js"), "my own()\n").unwrap();
+    assert!(git::apply(&repo, "planforge/3").is_err());
+    assert_eq!(
+        fs::read_to_string(plain.join("game.js")).unwrap(),
+        "my own()\n"
+    );
+
+    // The user's own repository: apply merges, and Commit commits their changes.
+    let own = temp.path().join("own");
+    fs::create_dir_all(&own).unwrap();
+    run_git(&own, &["init", "-q"]);
+    run_git(&own, &["config", "user.name", "me"]);
+    run_git(&own, &["config", "user.email", "me@example.com"]);
+    fs::write(own.join("a.txt"), "a\n").unwrap();
+    assert!(git::is_unborn(&own));
+    let repo = git::prepare(&own).unwrap();
+    assert!(!git::is_plain(&repo));
+    let run = temp.path().join("run4");
+    a_run(&repo, &run, "planforge/4", "b.txt", "b\n");
+    git::apply(&repo, "planforge/4").unwrap();
+    assert!(own.join("b.txt").exists());
+    assert!(git::apply(&repo, "main").is_err());
+    assert!(git::commit_all(&repo, "nothing").is_err());
+    fs::write(own.join("a.txt"), "changed\n").unwrap();
+    git::commit_all(&repo, "Update").unwrap();
+    assert_eq!(git::changes(&repo).unwrap(), "");
+
+    // A repository with no commit higher up, as a failed setup of Documents left behind,
+    // is not taken for the project.
+    let outer = temp.path().join("outer");
+    let empty = outer.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    run_git(&outer, &["init", "-q"]);
+    fs::write(outer.join("private.txt"), "secret").unwrap();
+    assert!(git::usable(&empty).unwrap().is_none());
+    let root = git::prepare(&empty).unwrap();
+    assert_eq!(root.canonicalize().unwrap(), empty.canonicalize().unwrap());
+    assert!(git::files(&root).unwrap().is_empty());
+    assert!(!empty.join(".git").exists());
+
+    // A huge folder is refused and leaves nothing behind.
+    let big = temp.path().join("big");
+    fs::create_dir(&big).unwrap();
+    for i in 0..5001 {
+        fs::write(big.join(format!("{i}.txt")), "").unwrap();
+    }
+    assert!(git::prepare(&big)
+        .unwrap_err()
+        .to_string()
+        .contains("too large"));
+    assert!(!git::is_plain(&big) && !big.join(".git").exists());
+}

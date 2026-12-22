@@ -218,16 +218,13 @@ fn main() -> Result<()> {
             };
             let timeout = Duration::from_secs(timeout * 60);
             let folder = args.project.canonicalize()?;
-            let repo = match git::usable(&folder)? {
-                Some(repo) => repo,
-                None if confirm(
-                    "This folder has no git history. Set up git here so runs can work on a copy?",
-                )? =>
-                {
-                    git::prepare(&folder)?
-                }
-                None => bail!("a run needs git history to work on a copy"),
-            };
+            if git::usable(&folder)?.is_none()
+                && git::is_unborn(&folder)
+                && !confirm("This repository has no commit yet. Make one of what is in it now?")?
+            {
+                bail!("a run needs a commit to start from");
+            }
+            let repo = git::prepare(&folder)?;
             let data = memory::data_dir();
             let memory = Memory::open(&data, &repo)?;
             let mut agents = Agents::load(&data)?;
@@ -265,6 +262,9 @@ fn main() -> Result<()> {
             let plan = plan?;
             if plan.tasks.is_empty() {
                 println!("\n{}", plan.answer);
+                if plan.action == "commit" && confirm("Commit the changes in your folder?")? {
+                    git::commit_all(&pipeline.repo, &goal)?;
+                }
                 return Ok(());
             }
             println!("\n{}\n", plan.summary);
@@ -303,7 +303,12 @@ fn main() -> Result<()> {
                     println!("Not published: {error:#}");
                 }
                 println!("\nDone. Review the files in {}", done.worktree.display());
-                println!("To keep the work: git merge {}", done.branch);
+                if confirm("Apply the changes to your folder?")? {
+                    git::apply(&pipeline.repo, &done.branch)?;
+                    println!("Applied.");
+                } else if !git::is_plain(&pipeline.repo) {
+                    println!("To keep the work: git merge {}", done.branch);
+                }
                 Ok(())
             });
             let used = pipeline.usage.get();
