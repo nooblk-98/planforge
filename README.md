@@ -9,7 +9,10 @@ You need Git, Claude Code and OpenCode installed. Sign in once:
     claude auth login
     opencode auth login
 
-With Rust installed, build it from this folder and check the setup:
+Download `planforge.exe` from the [latest release](https://github.com/nooblk-98/planforge/releases/latest), put it in a
+folder on your `PATH`, and run `planforge doctor` to check the setup.
+
+Or, with Rust installed, build it from this folder:
 
     cargo install --path crates/cli
     planforge doctor
@@ -24,6 +27,11 @@ You approve the plan first. Work happens on a new branch in a separate folder, s
 `opencode models` lists the coder models you can use.
 
 Project memory is stored in `%APPDATA%\PlanForge`. `planforge memory` shows it.
+
+## Release
+
+Raise `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and merge to `main`. The Release workflow
+tests, builds and publishes `v<version>` with the Windows exe. A version that is already released is skipped.
 
 ## Safety
 
