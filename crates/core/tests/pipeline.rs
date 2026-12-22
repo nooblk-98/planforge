@@ -378,7 +378,6 @@ fn codex_can_run_every_stage() {
     for stage in Stage::ALL {
         settings.set_cli(stage, Cli::Codex).unwrap();
     }
-    assert!(settings.set_cli(Stage::Work, Cli::Claude).is_err());
     settings.save(&data).unwrap();
 
     let source = bin.join("source");
@@ -438,4 +437,73 @@ fn a_plain_folder_becomes_ready_without_committing_secrets() {
     let tracked = git(&root, &["ls-files"]);
     assert_eq!(tracked, ".gitignore\nindex.html\n");
     assert!(repo_git::changes(&root).unwrap().is_empty());
+}
+
+/// OpenCode answers and plans with a read-only agent; Claude does the work.
+const READER: &str = r#"
+printf '%s\n' "$*" "$OPENCODE_CONFIG_CONTENT" "project=$OPENCODE_DISABLE_PROJECT_CONFIG" >> "$(dirname "$0")/log"
+say() { printf '{"type":"text","part":{"text":"%s"}}\n' "$1"; }
+prompt=$(cat)
+case "$prompt" in
+  *"Goal
+hi"*) say 'Sure: {\"summary\":\"greeting\",\"tasks\":[],\"answer\":\"Hello!\"}' ;;
+  "Plan this"*) say '```json\n{\"summary\":\"s\",\"tasks\":[{\"title\":\"Add hello\",\"instructions\":\"i\",\"acceptance\":[]}]}\n```' ;;
+  "Review this"*) say '{\"approved\":true,\"feedback\":\"\"}' ;;
+esac
+"#;
+
+const WORKER: &str = r#"
+cat > /dev/null
+printf '%s\n' "$*" >> "$(dirname "$0")/log"
+echo hello > hello.txt
+printf '{"type":"result","is_error":false,"result":"done"}'
+"#;
+
+#[test]
+fn a_question_is_answered_and_any_cli_takes_any_stage() {
+    let s = setup();
+    let bin = s.dir.path();
+    let data = bin.join("data");
+    let mut settings = Settings::default();
+    settings.set_cli(Stage::Plan, Cli::OpenCode).unwrap();
+    settings.set_cli(Stage::Review, Cli::OpenCode).unwrap();
+    settings.set_cli(Stage::Work, Cli::Claude).unwrap();
+    settings.save(&data).unwrap();
+    let memory = Memory::open(&data, &s.repo).unwrap();
+    let pipeline = Pipeline {
+        clis: Clis {
+            claude: Some(Claude {
+                binary: script(bin, "claude", WORKER),
+                timeout: Duration::from_secs(20),
+            }),
+            opencode: Some(OpenCode {
+                binary: script(bin, "opencode", READER),
+                timeout: Duration::from_secs(20),
+            }),
+            codex: None,
+        },
+        agents: Agents::load(&data).unwrap(),
+        repo: s.repo.clone(),
+        data,
+        memory: &memory,
+        setup_command: None,
+        test_command: None,
+        on_event: &|_| {},
+        usage: Default::default(),
+    };
+
+    let reply = pipeline.plan("hi").unwrap();
+    assert!(reply.tasks.is_empty());
+    assert_eq!(reply.answer, "Hello!");
+
+    let plan = pipeline.plan("say hello").unwrap();
+    assert_eq!(plan.tasks.len(), 1);
+    pipeline.execute("say hello", &plan).unwrap();
+
+    let calls = fs::read_to_string(bin.join("log")).unwrap();
+    assert!(calls.contains("--agent planforge-read"));
+    assert!(calls.contains("\"*\":\"deny\""));
+    assert!(calls.contains("project=1"));
+    assert!(calls.contains("--permission-mode acceptEdits"));
+    assert!(calls.contains("Bash(git push:*)"));
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+- Ask a question or say hello and get an answer. Only a change goes through plan, work, review and publish.
+- Claude, OpenCode and Codex can each run any of the four stages.
+- The message box can attach text files (also by drag and drop), mention project files with @, switch or open
+  project folders, show the folder in File Explorer and shows the branch. Up arrow brings back your last message.
+
 ## 0.6.0
 - Better changes view: line numbers, side-by-side view, totals, expand or collapse all, copy path, drag to resize.
 - A "files changed" bar above the message box brings the changes back after you close them.

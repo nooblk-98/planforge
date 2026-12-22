@@ -12,13 +12,13 @@ First, the owner's own use. Publishing comes later and depends on the rules in `
 | Feature | Requirement | State |
 | --- | --- | --- |
 | Subscriptions | Use the installed `claude` and `opencode` CLIs and their logins. No Claude API key. | Built |
-| Planning | Claude reads the repo without write access and returns small tasks with acceptance checks. The user approves. | Built |
+| Planning | A question gets an answer. For a change, the planner reads the repo without write access and returns small tasks with acceptance checks. The user approves. | Built |
 | Coding | OpenCode does one task at a time on a separate branch and worktree. | Built |
 | Checking | Run the user's test command, then a Claude review of the diff. Two retries, then stop and ask. | Built |
 | Project memory | Separate Markdown memory for each project. Lessons are saved only after approval. | Built |
 | Stages | Plan, work, review and publish, each with its own model and skills, and a live view of progress. | Built |
 | Publishing | After a yes, push the run's branch and open a pull request. | Built |
-| Codex | The installed `codex` CLI and its login can run any stage. | Built |
+| Any CLI, any stage | Claude, OpenCode or Codex, with its own login, can run each stage. | Built |
 | Desktop app | Windows app with projects, plan approval, live progress and diffs, in the style of T3 Code. | Built |
 | SSH remotes | Add servers as SSH endpoints and run tasks there in a container. | Planned |
 | macOS and Linux | Ports after the Windows release. | Later |

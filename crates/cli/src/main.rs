@@ -216,6 +216,10 @@ fn main() -> Result<()> {
             let plan = pipeline.plan(&goal);
             board.stop(plan.is_ok());
             let plan = plan?;
+            if plan.tasks.is_empty() {
+                println!("\n{}", plan.answer);
+                return Ok(());
+            }
             println!("\n{}\n", plan.summary);
             for (i, task) in plan.tasks.iter().enumerate() {
                 println!("{}. {}\n{}", i + 1, task.title, task.instructions);

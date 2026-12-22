@@ -90,8 +90,46 @@ impl Claude {
         Ok(models)
     }
 
+    /// Lets Claude Code edit files in `dir`, when the user picked it for the work stage.
+    /// The git rules limit mistakes; like OpenCode's, they are not a sandbox.
+    pub fn code(
+        &self,
+        dir: &Path,
+        agent: &Agent,
+        prompt: &str,
+        usage: &mut Usage,
+    ) -> Result<String> {
+        let mut cmd = self.command();
+        cmd.current_dir(dir)
+            .args(["-p", "--output-format", "json"])
+            .args(["--permission-mode", "acceptEdits"])
+            .args(["--tools", "Read,Glob,Grep,Edit,Write,Bash,Skill"])
+            .args(["--allowedTools", "Skill", "Bash"])
+            .args(["--settings", r#"{"disableSkillShellExecution":true}"#])
+            .args(["--setting-sources", "user", "--strict-mcp-config"]);
+        // One flag takes every rule.
+        cmd.arg("--disallowedTools");
+        for verb in ["push", "commit", "reset", "checkout", "switch"] {
+            cmd.arg(format!("Bash(git {verb}:*)"));
+        }
+        if let Some(skills) = &agent.skills {
+            // Readable, so a skill can refer to its own files, but not to be edited.
+            cmd.arg(edit_rule(&skills.skills_dir()));
+            cmd.arg("--plugin-dir").arg(&skills.plugin_dir);
+            cmd.arg("--add-dir").arg(skills.skills_dir());
+        }
+        if let Some(model) = &agent.model {
+            cmd.args(["--model", model]);
+        }
+        usage.calls += 1;
+        let out = process::run(cmd, prompt, self.timeout)?;
+        add_usage(&out.stdout, usage);
+        parse_text(&out.stdout)
+            .with_context(|| format!("Claude failed. {}", process::tail(out.stderr.trim(), 2000)))
+    }
+
     /// Asks a question about `dir` and returns an answer that matches `schema`.
-    /// Claude can only read here: writing is OpenCode's job.
+    /// Claude can only read here.
     /// What the call spent is added to `usage`, even when it fails.
     pub fn ask<T: DeserializeOwned>(
         &self,
@@ -174,11 +212,34 @@ fn add_usage(stdout: &str, usage: &mut Usage) {
     usage.cost_usd += result["total_cost_usd"].as_f64().unwrap_or(0.0);
 }
 
-fn parse_answer<T: DeserializeOwned>(stdout: &str) -> Result<T> {
+/// A deny rule for everything under `dir`. Claude writes absolute paths as `//path`,
+/// and a Windows drive as `//c/path`.
+fn edit_rule(dir: &Path) -> String {
+    let mut path = dir.to_string_lossy().replace('\\', "/");
+    if path.as_bytes().get(1) == Some(&b':') {
+        let drive = path[..1].to_ascii_lowercase();
+        path = format!("{drive}{}", &path[2..]);
+    }
+    format!("Edit(//{}/**)", path.trim_start_matches('/'))
+}
+
+fn parse_result(stdout: &str) -> Result<Value> {
     let result: Value = serde_json::from_str(stdout.trim()).context("Claude returned no JSON")?;
     if result["is_error"].as_bool().unwrap_or(false) {
         bail!("{}", result["result"].as_str().unwrap_or("unknown error"));
     }
+    Ok(result)
+}
+
+fn parse_text(stdout: &str) -> Result<String> {
+    Ok(parse_result(stdout)?["result"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned())
+}
+
+fn parse_answer<T: DeserializeOwned>(stdout: &str) -> Result<T> {
+    let result = parse_result(stdout)?;
     let answer = result
         .get("structured_output")
         .filter(|v| !v.is_null())
@@ -208,6 +269,15 @@ mod tests {
             Some("Claude Max subscription")
         );
         assert_eq!(describe_account(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn writes_path_rules_the_way_claude_reads_them() {
+        assert_eq!(edit_rule(Path::new("/a/b")), "Edit(//a/b/**)");
+        assert_eq!(
+            edit_rule(Path::new(r"C:\Users\me\skills")),
+            "Edit(//c/Users/me/skills/**)"
+        );
     }
 
     #[test]

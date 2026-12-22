@@ -4,6 +4,7 @@ pub mod account;
 pub mod claude;
 pub mod clis;
 pub mod codex;
+pub mod context;
 pub mod git;
 pub mod locate;
 pub mod memory;

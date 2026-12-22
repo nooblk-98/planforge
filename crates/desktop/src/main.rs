@@ -7,6 +7,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use planforge_core::{
     account::{self, Model, Status},
     clis::Clis,
+    context::{self, Turn},
     git,
     memory::{self, Memory},
     pipeline::{Event, Finished, Pipeline, Plan},
@@ -108,6 +109,8 @@ fn with_pipeline<T>(
     result
 }
 
+// The arguments are the fields of one request from the window.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn plan(
     handle: AppHandle,
@@ -116,20 +119,28 @@ async fn plan(
     goal: String,
     test: String,
     setup: String,
+    history: Vec<Turn>,
+    files: Vec<PathBuf>,
 ) -> Result<Plan, String> {
     with_run(&app, move |slot| {
         let project = Project { path, test, setup };
         remember(&project)?;
         *slot = None;
         let mut usage = Totals::default();
-        let plan = with_pipeline(&handle, &project, &mut usage, |p| p.plan(&goal))?;
-        *slot = Some(Run {
-            project,
-            goal,
-            plan: plan.clone(),
-            finished: None,
-            usage,
-        });
+        let context = context::build(&history, &files)?;
+        let plan = with_pipeline(&handle, &project, &mut usage, |p| {
+            p.plan_with(&goal, &context)
+        })?;
+        // An answer leaves nothing to run.
+        if !plan.tasks.is_empty() {
+            *slot = Some(Run {
+                project,
+                goal,
+                plan: plan.clone(),
+                finished: None,
+                usage,
+            });
+        }
         Ok(plan)
     })
     .await
@@ -298,6 +309,20 @@ async fn project_memory(path: PathBuf) -> Result<Value, String> {
     .await
 }
 
+/// What the message box shows about a project: its branch and the files to mention.
+#[tauri::command]
+async fn project_info(path: PathBuf) -> Result<Value, String> {
+    blocking(move || {
+        Ok(json!({ "branch": git::current_branch(&path)?, "files": git::files(&path)? }))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn open_folder(path: PathBuf) -> Result<(), String> {
+    blocking(move || process::reveal(&path)).await
+}
+
 #[tauri::command]
 fn data_folder() -> PathBuf {
     memory::data_dir()
@@ -434,6 +459,8 @@ fn main() {
             save_project,
             project_memory,
             data_folder,
+            project_info,
+            open_folder,
             stop,
             remove_project,
             stages,

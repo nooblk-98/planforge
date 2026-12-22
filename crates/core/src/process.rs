@@ -108,6 +108,24 @@ fn kill_tree(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// Shows a folder in the system's file manager.
+pub fn reveal(folder: &std::path::Path) -> Result<()> {
+    if !folder.is_dir() {
+        bail!("{} is not a folder", folder.display());
+    }
+    #[cfg(windows)]
+    let opener = "explorer";
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let opener = "xdg-open";
+    Command::new(opener)
+        .arg(folder)
+        .spawn()
+        .with_context(|| format!("could not start {opener}"))?;
+    Ok(())
+}
+
 /// Runs the user's own test command through the platform shell.
 pub fn shell(command: &str) -> Command {
     #[cfg(windows)]

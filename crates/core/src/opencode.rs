@@ -54,6 +54,27 @@ impl OpenCode {
             .collect())
     }
 
+    /// Asks a question about `dir` with every tool but reading denied, and returns the reply.
+    /// The project's own OpenCode config is left out, as it could allow more again.
+    pub fn ask(
+        &self,
+        dir: &Path,
+        agent: &Agent,
+        prompt: &str,
+        usage: &mut Usage,
+    ) -> Result<String> {
+        let mut cmd = Command::new(&self.binary);
+        cmd.current_dir(dir)
+            .env_remove("OPENCODE_PERMISSION")
+            .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")
+            .env(
+                "OPENCODE_CONFIG_CONTENT",
+                read_config(agent.skills.as_ref()),
+            )
+            .args(["run", "--format", "json", "--agent", READER]);
+        self.run(cmd, agent, prompt, usage)
+    }
+
     /// Lets OpenCode edit files in `dir` and returns its closing message.
     /// What the call spent is added to `usage`, even when it fails.
     /// `agent.model` is `provider/model`, for example `opencode-go/glm-5.2`.
@@ -68,6 +89,16 @@ impl OpenCode {
         cmd.current_dir(dir)
             .env("OPENCODE_CONFIG_CONTENT", config(agent.skills.as_ref()))
             .args(["run", "--format", "json"]);
+        self.run(cmd, agent, prompt, usage)
+    }
+
+    fn run(
+        &self,
+        mut cmd: Command,
+        agent: &Agent,
+        prompt: &str,
+        usage: &mut Usage,
+    ) -> Result<String> {
         if let Some(model) = &agent.model {
             cmd.args(["--model", model]);
         }
@@ -138,6 +169,28 @@ fn config(skills: Option<&SkillSet>) -> String {
         config["permission"]["external_directory"][inside] = json!("allow");
         config["skills"] = json!({ "paths": [dir] });
     }
+    config.to_string()
+}
+
+const READER: &str = "planforge-read";
+
+fn read_config(skills: Option<&SkillSet>) -> String {
+    let mut permission = json!({
+        "*": "deny",
+        "read": {"*": "allow", "*.env": "deny", "*.env.*": "deny"},
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "skill": "allow",
+    });
+    let mut config = json!({});
+    if let Some(skills) = skills {
+        let dir = skills.skills_dir().to_string_lossy().into_owned();
+        let inside = format!("{dir}{}**", std::path::MAIN_SEPARATOR);
+        permission["external_directory"] = json!({ inside: "allow" });
+        config["skills"] = json!({ "paths": [dir] });
+    }
+    config["agent"] = json!({ READER: { "mode": "primary", "permission": permission } });
     config.to_string()
 }
 

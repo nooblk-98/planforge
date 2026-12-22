@@ -33,6 +33,9 @@ pub struct Task {
 pub struct Plan {
     pub summary: String,
     pub tasks: Vec<Task>,
+    /// The reply to a message that asked for no change. There are no tasks then.
+    #[serde(default)]
+    pub answer: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,18 +110,32 @@ pub struct Pipeline<'a> {
 
 impl Pipeline<'_> {
     pub fn plan(&self, goal: &str) -> Result<Plan> {
+        self.plan_with(goal, "")
+    }
+
+    /// Plans a change, or answers a message that asks for none. `context` is what else
+    /// the planner should know, such as the conversation so far or attached files.
+    pub fn plan_with(&self, goal: &str, context: &str) -> Result<Plan> {
         (self.on_event)(Event::Planning);
         let prompt = format!(
-            "Plan this change to the repository in the current directory. Read the code first.\n\
-             Split it into the fewest small tasks that can each be coded, tested and reviewed alone, in order.\n\
-             Another model writes the code and sees only one task at a time, so give each task exact file \
-             paths, function names and behaviour. Acceptance items must be checkable.\n\n\
-             # Goal\n{goal}\n\n{}",
+            "Plan this change to the repository in the current directory, or answer if no change is asked for.\n\
+             First decide what the message is. A greeting, a question, a request to explain or look something \
+             up, or anything else that needs no file to change is not a task: put your reply to the user in \
+             `answer`, in plain conversational text, and leave `tasks` empty. Read only what the reply needs.\n\
+             Otherwise leave `answer` empty and read the code. Split the change into the fewest small tasks that \
+             can each be coded, tested and reviewed alone, in order. Another model writes the code and sees \
+             only one task at a time, so give each task exact file paths, function names and behaviour. \
+             Acceptance items must be checkable.\n\n\
+             # Goal\n{goal}\n\n{context}{}",
             self.memory_section()?
         );
-        let plan: Plan = self.ask(&self.repo, &self.agents.plan, prompt, &plan_schema())?;
-        if plan.tasks.is_empty() {
-            bail!("Claude returned a plan with no tasks: {}", plan.summary);
+        let mut plan: Plan = self.ask(&self.repo, &self.agents.plan, prompt, &plan_schema())?;
+        // A planner that explains itself in the summary still gets its words shown.
+        if plan.tasks.is_empty() && plan.answer.trim().is_empty() {
+            plan.answer = std::mem::take(&mut plan.summary);
+        }
+        if !plan.tasks.is_empty() {
+            plan.answer.clear();
         }
         Ok(plan)
     }
@@ -331,7 +348,16 @@ impl Pipeline<'_> {
                             .context("Codex did not return a structured answer")
                     })
             }
-            Cli::OpenCode => Err(anyhow::anyhow!("OpenCode only runs the work stage")),
+            Cli::OpenCode => {
+                let opencode = self.clis.opencode.as_ref().context(MISSING)?;
+                let prompt = format!(
+                    "{prompt}\n\n# Reply format\nReply with only one JSON object that matches this JSON Schema, \
+                     with no other text:\n{schema}"
+                );
+                opencode
+                    .ask(dir, agent, &prompt, &mut totals.opencode)
+                    .and_then(|text| parse_object(&text))
+            }
         };
         self.usage.set(totals);
         answer
@@ -350,7 +376,10 @@ impl Pipeline<'_> {
                 let codex = self.clis.codex.as_ref().context(MISSING)?;
                 codex.code(dir, agent.model.as_deref(), &prompt, &mut totals.codex)
             }
-            Cli::Claude => Err(anyhow::anyhow!("Claude does not edit files")),
+            Cli::Claude => {
+                let claude = self.clis.claude.as_ref().context(MISSING)?;
+                claude.code(dir, agent, &prompt, &mut totals.claude)
+            }
         };
         self.usage.set(totals);
         answer
@@ -437,6 +466,16 @@ impl Pipeline<'_> {
     }
 }
 
+/// The JSON object in a reply, for a CLI that cannot be held to a schema.
+fn parse_object<T: DeserializeOwned>(text: &str) -> Result<T> {
+    let object = text
+        .find('{')
+        .zip(text.rfind('}'))
+        .and_then(|(start, end)| text.get(start..=end))
+        .unwrap_or(text);
+    serde_json::from_str(object).context("OpenCode did not return a structured answer")
+}
+
 /// A CLI loads a skill only when the model asks, so name them in the prompt.
 /// It goes last: the opening words say which step this is.
 fn with_skills(mut prompt: String, agent: &Agent) -> String {
@@ -493,8 +532,9 @@ fn describe(task: &Task) -> String {
 }
 
 fn plan_schema() -> Value {
-    json!({"type":"object","required":["summary","tasks"],"properties":{
+    json!({"type":"object","required":["summary","tasks","answer"],"properties":{
         "summary":{"type":"string"},
+        "answer":{"type":"string"},
         "tasks":{"type":"array","items":{"type":"object","required":["title","instructions","acceptance"],
             "properties":{"title":{"type":"string"},"instructions":{"type":"string"},
                 "acceptance":{"type":"array","items":{"type":"string"}}}}}}})

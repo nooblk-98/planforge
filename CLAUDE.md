@@ -1,7 +1,7 @@
 # PlanForge
 
 A Windows-first desktop app in Rust. By default Claude Code plans and reviews and OpenCode writes the code.
-Codex can run any stage. All run as the user's installed CLIs with their existing sign-ins.
+Claude, OpenCode and Codex can each run any stage. All run as the user's installed CLIs with their existing sign-ins.
 
 ## Layout
 - `crates/core`: the engine. No UI code.
@@ -18,8 +18,9 @@ Codex can run any stage. All run as the user's installed CLIs with their existin
 - Only Claude, OpenCode and Codex are supported. Do not add a provider abstraction for others.
 - Keep removing `OPENAI_API_KEY` and `CODEX_API_KEY` from Codex's environment, for the same reason as Claude's.
 - Send prompts through stdin, never as arguments. Windows limits command lines.
-- Claude gets read-only tools, plus `Skill` to load instructions. Plan, review and publish are read-only on every
-  CLI (Codex: `--sandbox read-only`). Only the work agent edits files.
+- Plan, review and publish are read-only on every CLI: Claude gets read-only tools plus `Skill`, Codex runs with
+  `--sandbox read-only`, OpenCode with an agent that denies everything but reading and without the project's config.
+  Only the work agent edits files, and it may never commit or push.
 - The test command comes from the user, never from a model.
 - Every release needs a `CHANGELOG.md` section: the app shows it before updating.
 - The updater downloads only this repository's release files, checks their SHA-256 and runs only on the user's click.

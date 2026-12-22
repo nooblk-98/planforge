@@ -14,12 +14,12 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api, CLI_NAMES, type PastRun, type Plan, type Stage } from "./api";
+import { Fragment, useEffect, useState } from "react";
+import { api, CLI_NAMES, type PastRun, type Plan, type Stage, type Turn } from "./api";
 import type { Session } from "./session";
 import { STAGES, TITLES, type Steps } from "./steps";
 import { Button, cn, CopyButton, Dot, Input, Spinner } from "./ui";
-import { clock } from "./util";
+import { clock, folderName } from "./util";
 
 const CARD = "rounded-xl border bg-card p-4";
 
@@ -100,6 +100,35 @@ function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
   );
 }
 
+function Asked({ text, files }: { text: string; files?: string[] }) {
+  return (
+    <div className="max-w-[80%] self-end rounded-2xl bg-message px-3.5 py-2 text-sm whitespace-pre-wrap">
+      {text}
+      {!!files?.length && (
+        <div className="mt-1 text-xs text-muted-foreground">Attached: {files.map(folderName).join(", ")}</div>
+      )}
+    </div>
+  );
+}
+
+function Answer({ text }: { text: string }) {
+  return (
+    <div className="flex items-start gap-1">
+      <div className="min-w-0 flex-1 text-sm leading-relaxed whitespace-pre-wrap">{text}</div>
+      <CopyButton text={text} title="Copy answer" />
+    </div>
+  );
+}
+
+function History({ turns }: { turns: Turn[] }) {
+  return turns.map((turn, i) => (
+    <Fragment key={i}>
+      <Asked text={turn.message} />
+      <Answer text={turn.reply} />
+    </Fragment>
+  ));
+}
+
 function PlanCard({ plan, children }: { plan: Plan; children?: React.ReactNode }) {
   return (
     <div className={CARD}>
@@ -139,9 +168,19 @@ export function Live({ session, steps, stages, busy, onSession, onAct, onChanges
   const { plan, result, draft, published } = session;
   const [saved, setSaved] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
+  if (plan && !plan.tasks.length) {
+    return (
+      <>
+        <History turns={session.history} />
+        <Asked text={session.goal} files={session.files} />
+        <Answer text={plan.answer} />
+      </>
+    );
+  }
   return (
     <>
-      <div className="max-w-[80%] self-end rounded-2xl bg-message px-3.5 py-2 text-sm whitespace-pre-wrap">{session.goal}</div>
+      <History turns={session.history} />
+      <Asked text={session.goal} files={session.files} />
       <StepList steps={steps} stages={stages} />
       {plan && (
         <PlanCard plan={plan}>

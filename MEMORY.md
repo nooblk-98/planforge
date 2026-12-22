@@ -31,6 +31,11 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - Codex 0.179.0 has no setting for an extra skills folder, so its prompt lists the stage's `SKILL.md` paths. Its
   flags were checked against `--help`; no signed-in Codex run has been made.
 
+- The planner answers a message that asks for no change (`Plan.answer`), so a greeting never starts the pipeline.
+- Any of the three CLIs can run any stage (owner, 2026-12-22). Claude edits files only when picked for work.
+  OpenCode's read-only stages use an agent that denies all but reading, with project config off. Neither has been
+  tried signed in.
+
 ## Facts worth keeping
 - `claude -p` and the Agent SDK draw on the plan's normal limits when signed in with a plan. Anthropic announced and then
   paused a change to this in June 2026, so check again before a release:
