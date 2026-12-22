@@ -2,6 +2,7 @@
 use crate::{
     account::{sorted_efforts, Model},
     activity::Activity,
+    limits::{self, Limits},
     process,
     stage::Agent,
     usage::Usage,
@@ -39,6 +40,25 @@ impl Codex {
         let mut cmd = self.command();
         cmd.args(args);
         process::run(cmd, "", Duration::from_secs(60))
+    }
+
+    /// Asks the Codex app server for the plan's limits. No prompt is sent.
+    pub fn limits(&self) -> Result<Limits> {
+        let mut cmd = self.command();
+        cmd.arg("app-server");
+        let ask = concat!(
+            r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"planforge","version":"1"}}}"#,
+            "\n",
+            r#"{"method":"initialized"}"#,
+            "\n",
+            r#"{"id":2,"method":"account/rateLimits/read","params":null}"#,
+            "\n"
+        );
+        let line = process::ask_line(cmd, ask, self.timeout, |line| {
+            let value: Value = serde_json::from_str(line).ok()?;
+            (value["id"] == 2).then_some(value)
+        })?;
+        limits::from_codex(&line)
     }
 
     pub fn signed_in(&self) -> Result<bool> {

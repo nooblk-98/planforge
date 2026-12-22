@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.0
+- When testing fails, the findings go back to Plan. The planned fix is coded, reviewed and tested again, up to your
+  limit in Settings. If the tester itself cannot run, you now see why.
+- The five model menus are now a preset (Default, Best quality, Balanced, Fast and cheap, or your own), the
+  Plan to Publish row, and Edit for each step's model, thinking level and skills.
+- The chat has no result cards. Merge, Run app, See changes, Open folder, Commit, Push branch and Create pull
+  request are in the right panel.
+- The "No test" button under the composer is gone. The Test stage works out how to test; a test or setup command can
+  still be set in Settings, under Projects.
+- The right panel shows usage for each connected subscription: Claude and Codex plan limits with reset times, and
+  what OpenCode spent on this PC in the last 30 days.
+- PlanForge remembers what you ask a project to always do, shows what it saved with a Forget button, and gives it to
+  every later plan, task, review and test.
+
 ## 0.12.0
 - "Run app": starts your project and shows it in a preview beside the chat, with its log, Stop, Reload and Open in
   browser. Type "run app" or press the button. Web pages are served by PlanForge; projects with a `package.json`

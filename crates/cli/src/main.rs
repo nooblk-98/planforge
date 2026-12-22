@@ -267,6 +267,12 @@ fn main() -> Result<()> {
             let plan = pipeline.plan(&goal);
             board.stop(plan.is_ok());
             let plan = plan?;
+            for requirement in &plan.requirements {
+                println!(
+                    "Saved as a requirement of this project: {requirement}\n  ({})",
+                    memory.dir.join("requirements.md").display()
+                );
+            }
             if plan.tasks.is_empty() {
                 println!("\n{}", plan.answer);
                 if plan.action == "run" {
@@ -332,10 +338,10 @@ fn main() -> Result<()> {
                     println!("Not published: {error:#}");
                 }
                 if let Some(tried) = &done.tried {
-                    let verdict = if tried.passed {
-                        "The app was run and works."
-                    } else {
-                        "The app was run and did NOT pass."
+                    let verdict = match (tried.passed, tried.ran) {
+                        (true, _) => "The app was run and works.",
+                        (false, true) => "The app was run and did NOT pass.",
+                        (false, false) => "The test could not run.",
                     };
                     println!("\n{verdict}\n{}", tried.report);
                 }

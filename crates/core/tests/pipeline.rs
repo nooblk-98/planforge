@@ -560,12 +560,14 @@ fn a_task_the_user_turns_down_is_not_committed() {
     assert_eq!(git(&s.repo, &["rev-list", "--count", &branch]).trim(), "1");
 }
 
-/// Says the app is broken until the coder has been sent the report. It also leaves a
+/// Says the app is broken until the planner has been sent the report and the coder its fix. It also leaves a
 /// file behind, which must not end up in the project.
-const TESTER: &str = r#"
+const TESTER: &str = r##"
 prompt=$(cat)
 say() { printf '{"type":"result","is_error":false,"structured_output":%s}' "$1"; }
 case "$prompt" in
+  "Plan this"*"# Testing failed"*"no greeting"*)
+    say '{"summary":"s","tasks":[{"title":"Fix the greeting","instructions":"make it greet","acceptance":[]}],"direct":true}' ;;
   "Plan this"*) say '{"summary":"s","tasks":[{"title":"Add hello","instructions":"i","acceptance":[]}]}' ;;
   "Review this"*) say '{"approved":true,"feedback":""}' ;;
   "Try the app"*)
@@ -573,21 +575,22 @@ case "$prompt" in
     if grep -q fixed hello.txt; then verdict=PASS; else verdict=FAIL; fi
     printf '{"type":"result","is_error":false,"result":"no greeting\\n**RESULT: %s**"}' $verdict ;;
 esac
-"#;
+"##;
 
 const FIXER: &str = r#"
 case "$(cat)" in
-  *"Fix what testing found"*) echo "hello fixed" > hello.txt ;;
+  *"make it greet"*) echo "hello fixed" > hello.txt ;;
   *) echo hello > hello.txt ;;
 esac
 "#;
 
 #[test]
-fn what_testing_finds_is_fixed_once_and_leftovers_are_dropped() {
+fn what_testing_finds_goes_back_to_the_planner_and_leftovers_are_dropped() {
     let s = setup();
     let bin = s.dir.path();
     let data = bin.join("data");
     let memory = Memory::open(&data, &s.repo).unwrap();
+    let seen = std::cell::RefCell::new(Vec::new());
     let pipeline = Pipeline {
         clis: Clis {
             claude: Some(Claude {
@@ -606,11 +609,24 @@ fn what_testing_finds_is_fixed_once_and_leftovers_are_dropped() {
         memory: &memory,
         setup_command: None,
         test_command: None,
-        on_event: &|_| {},
+        on_event: &|event| {
+            seen.borrow_mut().push(match event {
+                Event::Trying { .. } => "test",
+                Event::Replanning { .. } => "plan",
+                Event::Coding { .. } => "work",
+                Event::Reviewing { .. } => "review",
+                _ => return,
+            })
+        },
         usage: Default::default(),
     };
     let plan = pipeline.plan("say hello").unwrap();
     let done = pipeline.execute("say hello", &plan).unwrap();
+    // The fix is reviewed even though the planner called it small.
+    assert_eq!(
+        *seen.borrow(),
+        ["work", "review", "test", "plan", "work", "review", "test"]
+    );
     let tried = done.tried.unwrap();
     assert!(tried.passed, "{}", tried.report);
     assert_eq!(tried.report, "no greeting");
@@ -666,7 +682,8 @@ fn testing_sends_work_back_until_it_passes() {
     let done = pipeline.execute("say hello", &plan).unwrap();
     assert!(done.tried.unwrap().passed);
     let log = git(&s.repo, &["log", "--format=%s", done.branch.as_str()]);
-    assert_eq!(log.matches("Fix what testing found").count(), 2);
+    // The first task and two fixes the planner asked for.
+    assert_eq!(log.matches("Add hello").count(), 3);
 
     // Asked to run the project, it does so in a copy that is gone afterwards.
     git(&s.repo, &["merge", "-q", done.branch.as_str()]);
@@ -674,4 +691,44 @@ fn testing_sends_work_back_until_it_passes() {
     assert!(pipeline.check_app("run it").unwrap().passed);
     assert_eq!(git(&s.repo, &["worktree", "list"]), worktrees);
     assert!(!git(&s.repo, &["branch"]).contains("check-"));
+}
+
+#[test]
+fn a_tester_that_cannot_run_says_why_and_sends_nothing_back() {
+    let s = setup();
+    let bin = s.dir.path();
+    let data = bin.join("data");
+    let memory = Memory::open(&data, &s.repo).unwrap();
+    let tester = TESTER.replace("echo junk > junk.txt", "echo 'model not found' >&2; exit 1");
+    let replanned = std::cell::Cell::new(false);
+    let pipeline = Pipeline {
+        clis: Clis {
+            claude: Some(Claude {
+                binary: script(bin, "claude", &tester),
+                timeout: Duration::from_secs(20),
+            }),
+            opencode: Some(OpenCode {
+                binary: script(bin, "opencode", FIXER),
+                timeout: Duration::from_secs(20),
+            }),
+            codex: None,
+        },
+        agents: Agents::default(),
+        repo: s.repo.clone(),
+        data,
+        memory: &memory,
+        setup_command: None,
+        test_command: None,
+        on_event: &|event| {
+            if matches!(event, Event::Replanning { .. }) {
+                replanned.set(true);
+            }
+        },
+        usage: Default::default(),
+    };
+    let plan = pipeline.plan("say hello").unwrap();
+    let tried = pipeline.execute("say hello", &plan).unwrap().tried.unwrap();
+    assert!(!tried.ran && !tried.passed);
+    assert!(tried.report.contains("model not found"), "{}", tried.report);
+    assert!(!replanned.get());
 }

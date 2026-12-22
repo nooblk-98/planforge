@@ -78,6 +78,11 @@ impl Board {
             return;
         }
         let mut inner = self.inner.borrow_mut();
+        if let Event::Replanned { total } = event {
+            inner.tasks = total;
+            apply(&mut inner, &event);
+            return;
+        }
         let note = note(&event);
         let printed = plain(&event, inner.tasks);
         apply(&mut inner, &event);
@@ -231,15 +236,26 @@ fn apply(inner: &mut Inner, event: &Event) {
             finish(review, State::Done);
             run(test, "running the app".into());
         }
-        Event::Tried { passed } => {
+        Event::Tried { passed, ran, .. } => {
             let state = if *passed { State::Done } else { State::Failed };
-            test.detail = if *passed { "" } else { "did not pass" }.into();
+            test.detail = match (passed, ran) {
+                (true, _) => "",
+                (false, true) => "did not pass",
+                (false, false) => "could not run",
+            }
+            .into();
             finish(test, state);
         }
         Event::Describing => {
             finish(review, State::Done);
             run(publish, "writing the pull request".into());
         }
+        Event::Replanning { round } => {
+            finish(test, State::Failed);
+            run(plan, format!("fixing, round {round}"));
+        }
+        // Only the count changes, which `event` keeps.
+        Event::Replanned { .. } => finish(plan, State::Done),
         Event::Warning { .. } | Event::Changes { .. } => {}
         Event::Activity { text, .. } => {
             let text = text.lines().next().unwrap_or("");
@@ -275,8 +291,13 @@ fn plain(event: &Event, tasks: usize) -> String {
         Event::Committed { task } => format!("[review] task {task}/{tasks} committed"),
         Event::Learning => "[review] looking for lessons".into(),
         Event::Trying { .. } => "[test] running the app".into(),
-        Event::Tried { passed: true } => "[test] the app works".into(),
-        Event::Tried { passed: false } => "[test] the app did not pass".into(),
+        Event::Tried { passed: true, .. } => "[test] the app works".into(),
+        Event::Tried {
+            ran: false, report, ..
+        } => format!("[test] {report}"),
+        Event::Tried { passed: false, .. } => "[test] the app did not pass".into(),
+        Event::Replanning { round } => format!("[plan] planning the fix (round {round})"),
+        Event::Replanned { .. } => String::new(),
         Event::Describing => "[publish] writing the pull request".into(),
         Event::Warning { message } => format!("Warning: {message}"),
         Event::Changes { .. } => String::new(),

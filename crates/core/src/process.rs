@@ -99,6 +99,40 @@ pub fn watch(
     })
 }
 
+/// Talks to a program that answers only while its input is open: writes `input`, then
+/// returns the first line of output that `wanted` accepts and ends the program.
+pub fn ask_line<T>(
+    mut cmd: Command,
+    input: &str,
+    timeout: Duration,
+    mut wanted: impl FnMut(&str) -> Option<T>,
+) -> Result<T> {
+    let name = cmd.get_program().to_string_lossy().into_owned();
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    own_group(&mut cmd);
+    let mut child = spawn(&mut cmd).with_context(|| format!("could not start {name}"))?;
+    let mut open = child.stdin.take().expect("piped stdin");
+    // A short request fits the pipe, so writing cannot block.
+    let _ = open.write_all(input.as_bytes());
+    let incoming = reader(child.stdout.take().expect("piped stdout"));
+    let until = Instant::now() + timeout;
+    let answer = loop {
+        match incoming.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(line) => {
+                if let Some(answer) = wanted(line.trim_end()) {
+                    break Some(answer);
+                }
+            }
+            Err(_) => break None,
+        }
+    };
+    drop(open);
+    kill_tree(&mut child);
+    answer.with_context(|| format!("{name} did not answer"))
+}
+
 /// A program that was only just written, such as a CLI in the middle of updating itself,
 /// is busy for a moment, so starting it is tried a few times.
 fn spawn(cmd: &mut Command) -> std::io::Result<Child> {

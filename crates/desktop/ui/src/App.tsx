@@ -24,7 +24,7 @@ import type { Session } from "./session";
 import { Settings, SettingsNav, type Section } from "./Settings";
 import { Sidebar } from "./Sidebar";
 import { addLine, apply, feedLine, freshSteps, settle, type Line, type RunEvent, type Steps } from "./steps";
-import { Live, Past } from "./Thread";
+import { Live, Past, Publish } from "./Thread";
 import { Button, Dialog } from "./ui";
 import { useUpdate } from "./update";
 import { projectName, titleOf, useTheme } from "./util";
@@ -88,6 +88,7 @@ export function App() {
     refresh().catch((e) => setError(String(e)));
     const stop = listen<RunEvent>("run-event", ({ payload }) => {
       if (payload.type === "changes") return setChanged(payload.diff);
+      if (payload.type === "replanned") tasks.current = payload.total;
       setSteps((current) => apply(current, payload, tasks.current));
       const line = feedLine(payload, tasks.current);
       if (!line) return;
@@ -408,8 +409,12 @@ export function App() {
                   applied={applied}
                   onApply={applyBranch}
                   onCommit={() => commit(live.goal.length < 60 ? live.goal : "Update")}
-                  onOpenFolder={openFolder}
                   onRun={() => void startApp(project.path, runCommandOf(project.path))}
+                  onShowPanel={() => {
+                    setPanel(true);
+                    setChanges(false);
+                    setPreview(false);
+                  }}
                   onSession={(next) => {
                     setSession(next);
                     if (!next) setComposing(true);
@@ -462,6 +467,10 @@ export function App() {
             busy={busy}
             onStages={setStages}
             onError={setError}
+            onSkills={() => {
+              setSection("skills");
+              openSettings();
+            }}
             projects={projects}
             permission={permission}
             onPermission={(level) => {
@@ -503,6 +512,7 @@ export function App() {
         <RunPanel
           steps={live ? steps : null}
           stages={stages}
+          statuses={statuses}
           busy={busy}
           branch={branch}
           applied={!!branch && applied.includes(branch)}
@@ -515,6 +525,20 @@ export function App() {
             setChanges(true);
           }}
           onOpenFolder={openFolder}
+          onRun={() => void startApp(project.path, runCommandOf(project.path))}
+          publish={
+            live?.result && (
+              <Publish
+                session={live}
+                result={live.result}
+                busy={busy}
+                applied={applied}
+                onApply={applyBranch}
+                onSession={setSession}
+                onAct={act}
+              />
+            )
+          }
         />
       )}
 
