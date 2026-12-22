@@ -48,9 +48,7 @@ pub fn watch(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     own_group(&mut cmd);
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("could not start {name}"))?;
+    let mut child = spawn(&mut cmd).with_context(|| format!("could not start {name}"))?;
 
     let mut input = child.stdin.take().expect("piped stdin");
     let text = stdin.to_owned();
@@ -99,6 +97,20 @@ pub fn watch(
         stdout,
         stderr,
     })
+}
+
+/// A program that was only just written, such as a CLI in the middle of updating itself,
+/// is busy for a moment, so starting it is tried a few times.
+fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
+    for _ in 0..20 {
+        match cmd.spawn() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+    cmd.spawn()
 }
 
 /// Hands over the output line by line until the pipe closes.
