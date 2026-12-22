@@ -15,6 +15,12 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - Build the engine and CLI first, then the Tauri desktop app.
 - "PlanForge" is a working name.
 
+- Four stages: plan, review and publish on Claude, work on OpenCode. Each has its own model and skills, and uses all
+  its skills by default. The owner asked for this on 2026-12-22.
+- Publish asks first, then pushes the run branch and opens a PR with `gh`. It never merges.
+- Stage skills live in `<data>/skills/<stage>/`, a Claude plugin folder (`--plugin-dir`) that OpenCode reads through
+  `skills.paths`.
+
 ## Facts worth keeping
 - `claude -p` and the Agent SDK draw on the plan's normal limits when signed in with a plan. Anthropic announced and then
   paused a change to this in June 2026, so check again before a release:
@@ -29,4 +35,5 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - Built: engine and CLI. The loop passes tests with fake CLIs. Run records hold usage and outcome; `--setup`
   prepares each new worktree.
 - CI builds and tests on Windows, but the end-to-end tests with fake CLIs are Unix-only.
+- The stage view and skills have not been tried on Windows, and no model has loaded a stage skill in a real run.
 - Not yet done: a run with real signed-in Claude and OpenCode, including on Windows, the desktop UI, SSH remotes, sandboxing.

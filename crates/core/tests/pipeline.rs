@@ -1,6 +1,15 @@
 //! Runs the whole loop against fake CLIs, so no subscription is used.
 #![cfg(unix)]
-use planforge_core::{claude::Claude, memory::Memory, opencode::OpenCode, pipeline::*};
+use planforge_core::{
+    claude::Claude,
+    git as repo_git,
+    memory::Memory,
+    opencode::OpenCode,
+    pipeline::*,
+    publish::{self, Published},
+    skills,
+    stage::{Agent, Agents, Stage},
+};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::fs;
@@ -93,14 +102,13 @@ fn run_with_setup(
     let pipeline = Pipeline {
         claude: Claude {
             binary: script(bin, "claude", CLAUDE),
-            model: None,
             timeout,
         },
         opencode: OpenCode {
             binary: script(bin, "opencode", opencode),
-            model: None,
             timeout,
         },
+        agents: Agents::default(),
         repo: setup.repo.clone(),
         data,
         memory: &memory,
@@ -248,4 +256,94 @@ fn setup_that_fails_or_leaves_files_stops_before_coding() {
         assert!(!events.contains(&"Coding".to_owned()));
         assert_eq!(record(&s)["outcome"], "failed");
     }
+}
+
+/// Each stage's fake call records its arguments and prompt, so we can see what it was given.
+#[test]
+fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
+    let s = setup();
+    let bin = s.dir.path();
+    let data = bin.join("data");
+    let source = bin.join("source");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(
+        source.join("SKILL.md"),
+        "---\nname: tdd\ndescription: Test first\n---\n",
+    )
+    .unwrap();
+    skills::add(&data, &[Stage::Work], source.to_str().unwrap()).unwrap();
+
+    let log = bin.join("log");
+    let record_call = format!(
+        "printf '%s\\n' \"$0 $*\" \"$OPENCODE_CONFIG_CONTENT\" >> {}\n",
+        log.display()
+    );
+    let claude = CLAUDE.replace(
+        "case \"$prompt\" in",
+        "case \"$prompt\" in\n  \"Write the pull\"*) say '{\"title\":\"Add hello\",\"body\":\"b\"}' ;;",
+    );
+    let agent = |model: &str, stage| Agent {
+        model: Some(model.into()),
+        skills: skills::installed(&data, stage).unwrap(),
+    };
+    let memory = Memory::open(&data, &s.repo).unwrap();
+    let pipeline = Pipeline {
+        claude: Claude {
+            binary: script(bin, "claude", &format!("{record_call}{claude}")),
+            timeout: Duration::from_secs(20),
+        },
+        opencode: OpenCode {
+            binary: script(
+                bin,
+                "opencode",
+                &format!(
+                    "{record_call}cat >> {}\necho hello > hello.txt",
+                    log.display()
+                ),
+            ),
+            timeout: Duration::from_secs(20),
+        },
+        agents: Agents {
+            plan: agent("planner", Stage::Plan),
+            work: agent("a/coder", Stage::Work),
+            review: agent("reviewer", Stage::Review),
+            publish: agent("publisher", Stage::Publish),
+        },
+        repo: s.repo.clone(),
+        data: data.clone(),
+        memory: &memory,
+        setup_command: None,
+        test_command: None,
+        on_event: &|_| {},
+        usage: Default::default(),
+    };
+    let plan = pipeline.plan("say hello").unwrap();
+    let done = pipeline.execute("say hello", &plan).unwrap();
+    let draft = pipeline.draft("say hello", &done).unwrap();
+    assert_eq!(draft.title, "Add hello");
+
+    let calls = fs::read_to_string(&log).unwrap();
+    for model in ["planner", "a/coder", "reviewer", "publisher"] {
+        assert!(calls.contains(&format!("--model {model}")), "{model}");
+    }
+    assert!(calls.contains("installed for this step: tdd"));
+    assert!(calls.contains("\"skills\":{\"paths\":["));
+    // Only the work stage has a skill.
+    assert!(!calls.contains("--plugin-dir"));
+    assert_eq!(record(&s)["skills"]["work"], json!(["tdd"]));
+    assert_eq!(record(&s)["usage"]["claude"]["calls"], 3);
+
+    // Pushes the run's branch and nothing else.
+    let origin = bin.join("origin.git");
+    git(bin, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    assert!(!repo_git::has_origin(&s.repo).unwrap());
+    git(
+        &s.repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    let published = publish::publish(&s.repo, &done.branch, Some("main"), &draft).unwrap();
+    // `gh` cannot open a pull request against a local folder.
+    assert!(matches!(published, Published::PushedOnly(_)));
+    let heads = git(&origin, &["for-each-ref", "--format=%(refname)"]);
+    assert_eq!(heads.trim(), format!("refs/heads/{}", done.branch));
 }

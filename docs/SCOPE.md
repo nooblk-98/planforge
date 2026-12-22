@@ -16,6 +16,8 @@ First, the owner's own use. Publishing comes later and depends on the rules in `
 | Coding | OpenCode does one task at a time on a separate branch and worktree. | Built |
 | Checking | Run the user's test command, then a Claude review of the diff. Two retries, then stop and ask. | Built |
 | Project memory | Separate Markdown memory for each project. Lessons are saved only after approval. | Built |
+| Stages | Plan, work, review and publish, each with its own model and skills, and a live view of progress. | Built |
+| Publishing | After a yes, push the run's branch and open a pull request. | Built |
 | Desktop app | Windows app with projects, plan approval, live progress and diffs, in the style of T3 Code. | Planned |
 | SSH remotes | Add servers as SSH endpoints and run tasks there in a container. | Planned |
 | macOS and Linux | Ports after the Windows release. | Later |
@@ -24,7 +26,7 @@ First, the owner's own use. Publishing comes later and depends on the rules in `
 - Providers other than Claude and OpenCode.
 - A new coding agent, model gateway or token resale.
 - A Claude login inside the app.
-- Merging or pushing without the user.
+- Merging for the user, or pushing without their yes.
 - Mobile apps, team accounts and cloud hosting.
 
 ## How it works
@@ -32,6 +34,7 @@ First, the owner's own use. Publishing comes later and depends on the rules in `
          -> for each task: OpenCode codes -> tests -> Claude reviews -> commit
                                 ^______ feedback, at most 2 retries ____|
          -> Claude suggests lessons -> user approves -> project memory
+         -> user says yes -> Claude writes the pull request -> user approves -> push
 
 ## Technology
 Rust engine shared by the CLI and the desktop app. Tauri 2 with a React UI for the desktop app. Memory and run records

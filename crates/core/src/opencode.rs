@@ -1,19 +1,13 @@
 //! OpenCode as the coder, using the provider login from `opencode auth login`.
-use crate::{process, usage::Usage};
+use crate::{process, skills::SkillSet, stage::Agent, usage::Usage};
 use anyhow::{bail, Result};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-/// PlanForge makes the commits and nothing here may publish work.
-/// These rules limit mistakes; they are not a sandbox.
-const PERMISSIONS: &str = r#"{"permission":{"external_directory":"deny","bash":{"*":"allow","git push*":"deny","git commit*":"deny","git reset*":"deny","git checkout*":"deny","git switch*":"deny"}}}"#;
-
 pub struct OpenCode {
     pub binary: PathBuf,
-    /// `provider/model`, for example `opencode-go/glm-5.2`.
-    pub model: Option<String>,
     pub timeout: Duration,
 }
 
@@ -29,12 +23,19 @@ impl OpenCode {
 
     /// Lets OpenCode edit files in `dir` and returns its closing message.
     /// What the call spent is added to `usage`, even when it fails.
-    pub fn code(&self, dir: &Path, prompt: &str, usage: &mut Usage) -> Result<String> {
+    /// `agent.model` is `provider/model`, for example `opencode-go/glm-5.2`.
+    pub fn code(
+        &self,
+        dir: &Path,
+        agent: &Agent,
+        prompt: &str,
+        usage: &mut Usage,
+    ) -> Result<String> {
         let mut cmd = Command::new(&self.binary);
         cmd.current_dir(dir)
-            .env("OPENCODE_CONFIG_CONTENT", PERMISSIONS)
+            .env("OPENCODE_CONFIG_CONTENT", config(agent.skills.as_ref()))
             .args(["run", "--format", "json"]);
-        if let Some(model) = &self.model {
+        if let Some(model) = &agent.model {
             cmd.args(["--model", model]);
         }
         usage.calls += 1;
@@ -51,6 +52,25 @@ impl OpenCode {
         }
         Ok(text)
     }
+}
+
+/// PlanForge makes the commits and nothing here may publish work.
+/// These rules limit mistakes; they are not a sandbox. The last matching rule wins,
+/// and `json!` sorts keys, which puts `*` first.
+fn config(skills: Option<&SkillSet>) -> String {
+    let mut config = json!({"permission": {
+        "external_directory": {"*": "deny"},
+        "bash": {"*": "allow", "git push*": "deny", "git commit*": "deny", "git reset*": "deny",
+            "git checkout*": "deny", "git switch*": "deny"},
+    }});
+    if let Some(skills) = skills {
+        let dir = skills.skills_dir().to_string_lossy().into_owned();
+        // So OpenCode can read the other files a skill refers to.
+        let inside = format!("{dir}{}**", std::path::MAIN_SEPARATOR);
+        config["permission"]["external_directory"][inside] = json!("allow");
+        config["skills"] = json!({ "paths": [dir] });
+    }
+    config.to_string()
 }
 
 /// Reads the JSON lines from `opencode run --format json`.
