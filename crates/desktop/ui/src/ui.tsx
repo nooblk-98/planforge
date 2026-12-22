@@ -1,7 +1,7 @@
 // The few controls the app needs, styled like T3 Code's.
 import { Dialog as Base } from "@base-ui/react/dialog";
-import { LoaderCircle } from "lucide-react";
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import { Check, Copy, LoaderCircle } from "lucide-react";
+import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 
 export const cn = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
@@ -109,5 +109,25 @@ export function Dialog(props: {
         </Base.Popup>
       </Base.Portal>
     </Base.Root>
+  );
+}
+
+export function CopyButton({ text, title }: { text: string; title: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <Button
+      variant="muted"
+      size="icon"
+      title={title}
+      className="size-6 [&_svg]:size-3.5"
+      onClick={() =>
+        void navigator.clipboard.writeText(text).then(() => {
+          setDone(true);
+          setTimeout(() => setDone(false), 1500);
+        })
+      }
+    >
+      {done ? <Check /> : <Copy />}
+    </Button>
   );
 }

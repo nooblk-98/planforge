@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+- Better changes view: line numbers, side-by-side view, totals, expand or collapse all, copy path, drag to resize.
+- A "files changed" bar above the message box brings the changes back after you close them.
+- "Change plan" lets you say what to do differently before anything is written.
+- Hide the sidebar with Ctrl B. Past runs show how long ago they started.
+- Live step activity has an icon for each action, and the branch and folder can be copied.
+
 ## 0.5.0
 - New interface and settings screen, in light and dark.
 - Sidebar with New, Search (Ctrl K) and Projects. Past runs are listed under each project.

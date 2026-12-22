@@ -1,12 +1,48 @@
-import { Check, ChevronDown, Circle, GitBranch, GitPullRequest, Lightbulb, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Circle,
+  CircleAlert,
+  Code,
+  FlaskConical,
+  GitBranch,
+  GitCommitHorizontal,
+  GitPullRequest,
+  Lightbulb,
+  ScanSearch,
+  Sparkles,
+  Wrench,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, CLI_NAMES, type PastRun, type Plan, type Stage } from "./api";
 import type { Session } from "./session";
 import { STAGES, TITLES, type Steps } from "./steps";
-import { Button, cn, Dot, Input, Spinner } from "./ui";
+import { Button, cn, CopyButton, Dot, Input, Spinner } from "./ui";
 import { clock } from "./util";
 
 const CARD = "rounded-xl border bg-card p-4";
+
+const ACTIVITY = [
+  ["Coding", Code],
+  ["Testing", FlaskConical],
+  ["Reviewing", ScanSearch],
+  ["Committed", GitCommitHorizontal],
+  ["Rejected", CircleAlert],
+  ["Warning", CircleAlert],
+  ["Running the setup", Wrench],
+] as const;
+
+function Activity({ line }: { line: string }) {
+  const [, Icon] = ACTIVITY.find(([start]) => line.startsWith(start)) ?? ["", Sparkles];
+  const bad = line.startsWith("Rejected") || line.startsWith("Warning");
+  return (
+    <div className="flex items-start gap-2 py-0.5 text-xs text-muted-foreground">
+      <Icon className={cn("mt-px size-3.5 shrink-0", bad && "text-warning")} />
+      <span className="min-w-0 whitespace-pre-wrap">{line}</span>
+    </div>
+  );
+}
 
 function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -51,9 +87,11 @@ function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
               <ChevronDown className={cn("size-3 text-muted-foreground", !expanded && "-rotate-90", !step.log.length && "invisible")} />
             </button>
             {expanded && step.log.length > 0 && (
-              <pre className="m-0 border-l border-border py-1 pl-4 font-mono text-xs whitespace-pre-wrap text-muted-foreground ml-5">
-                {step.log.join("\n")}
-              </pre>
+              <div className="ml-5 border-l py-1 pl-4">
+                {step.log.map((line, i) => (
+                  <Activity key={i} line={line} />
+                ))}
+              </div>
             )}
           </div>
         );
@@ -94,11 +132,13 @@ type LiveProps = {
   onSession: (session: Session | null) => void;
   onAct: (work: () => Promise<void>) => Promise<void>;
   onChanges: () => void;
+  onRevise: (feedback: string) => void;
 };
 
-export function Live({ session, steps, stages, busy, onSession, onAct, onChanges }: LiveProps) {
+export function Live({ session, steps, stages, busy, onSession, onAct, onChanges, onRevise }: LiveProps) {
   const { plan, result, draft, published } = session;
   const [saved, setSaved] = useState<string[]>([]);
+  const [feedback, setFeedback] = useState<string | null>(null);
   return (
     <>
       <div className="max-w-[80%] self-end rounded-2xl bg-message px-3.5 py-2 text-sm whitespace-pre-wrap">{session.goal}</div>
@@ -121,10 +161,29 @@ export function Live({ session, steps, stages, busy, onSession, onAct, onChanges
               >
                 Approve and run
               </Button>
+              <Button disabled={busy} onClick={() => setFeedback(feedback === null ? "" : null)}>
+                Change plan
+              </Button>
               <Button variant="ghost" disabled={busy} onClick={() => onSession(null)}>
                 Discard
               </Button>
             </div>
+          )}
+          {!session.approved && feedback !== null && (
+            <form
+              className="mt-2 flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (busy || !feedback.trim()) return;
+                setFeedback(null);
+                onRevise(feedback.trim());
+              }}
+            >
+              <Input autoFocus value={feedback} placeholder="What should be different?" onChange={(e) => setFeedback(e.target.value)} />
+              <Button type="submit" variant="primary" disabled={busy || !feedback.trim()}>
+                Plan again
+              </Button>
+            </form>
           )}
         </PlanCard>
       )}
@@ -157,9 +216,11 @@ export function Live({ session, steps, stages, busy, onSession, onAct, onChanges
             <p className="my-1 flex items-center gap-1.5 text-sm">
               <GitBranch className="size-3.5 text-muted-foreground" />
               <code className="font-mono text-xs">{result.branch}</code>
+              <CopyButton text={result.branch} title="Copy branch name" />
             </p>
             <p className="my-1 text-xs break-all text-muted-foreground">
               Files are in {result.worktree}. PlanForge never merges them.
+              <CopyButton text={result.worktree} title="Copy folder path" />
             </p>
             {!result.canPublish && <p className="text-xs text-muted-foreground">No origin remote to publish to.</p>}
             {result.canPublish && !draft && (
