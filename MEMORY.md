@@ -1,7 +1,7 @@
 # Project memory
 
 Read this first in every session. Record decisions and facts here, not session logs. Rules are in `CLAUDE.md`,
-phases in `docs/ROADMAP.md`.
+scope in `docs/SCOPE.md`, phases in `docs/ROADMAP.md`.
 
 ## Goal
 A desktop AI coding app. Claude plans, thinks and reviews on the owner's Claude subscription. OpenCode models write
