@@ -165,18 +165,48 @@ function Answer({ text }: { text: string }) {
   );
 }
 
-function Tested({ tried }: { tried: { passed: boolean; report: string } }) {
+function Tested({ tried }: { tried: { passed: boolean; ran: boolean; report: string } }) {
   return (
     <div className={cn(CARD, tried.passed ? "border-success/40" : "border-error/40")}>
       <h3 className="m-0 mb-1 flex items-center gap-2 text-sm font-semibold">
         <Dot tone={tried.passed ? "success" : "error"} />
-        {tried.passed ? "Tested: the app was run and works" : "Tested: the app did not pass"}
+        {tried.passed
+          ? "Tested: the app was run and works"
+          : tried.ran
+            ? "Tested: the app did not pass"
+            : "The test could not run"}
       </h3>
       <div className="text-sm whitespace-pre-wrap text-muted-foreground">
         <Fold>{tried.report}</Fold>
       </div>
     </div>
   );
+}
+
+/** What this message taught the project, so it need not be said again. */
+function Learned({ path, items, onAct }: { path: string; items: string[]; onAct: LiveProps["onAct"] }) {
+  const [gone, setGone] = useState<string[]>([]);
+  return items.map((item) => (
+    <p key={item} className="m-0 flex flex-wrap items-baseline gap-x-1.5 text-xs text-muted-foreground">
+      <Lightbulb className="size-3.5 shrink-0 self-center text-warning" />
+      {gone.includes(item) ? "Forgotten:" : "Saved as a requirement:"}
+      <span className={cn("text-foreground", gone.includes(item) && "line-through")}>{item}</span>
+      {!gone.includes(item) && (
+        <button
+          type="button"
+          className="underline underline-offset-2"
+          onClick={() =>
+            void onAct(async () => {
+              await api.forgetRequirement(path, item);
+              setGone((all) => [...all, item]);
+            })
+          }
+        >
+          Forget
+        </button>
+      )}
+    </p>
+  ));
 }
 
 function History({ turns }: { turns: Turn[] }) {
@@ -224,19 +254,20 @@ type LiveProps = {
   applied: string[];
   onApply: (branch: string) => void;
   onCommit: () => void;
-  onOpenFolder: () => void;
   /** Start the project and show it. */
   onRun: () => void;
   onSession: (session: Session | null) => void;
   onAct: (work: () => Promise<void>) => Promise<void>;
   onChanges: () => void;
+  /** The right panel, which holds what to do with a finished run. */
+  onShowPanel: () => void;
   onRevise: (feedback: string) => void;
   approval: Approval | null;
   onAnswer: (approve: boolean) => void;
 };
 
-export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFolder, onRun, onSession, onAct, onChanges, onRevise, approval, onAnswer }: LiveProps) {
-  const { plan, result, draft, published } = session;
+export function Live({ session, feed, busy, applied, onApply, onCommit, onRun, onSession, onAct, onChanges, onShowPanel, onRevise, approval, onAnswer }: LiveProps) {
+  const { plan, result } = session;
   const [saved, setSaved] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
   if (plan && !plan.tasks.length) {
@@ -247,6 +278,7 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
         <Asked text={session.goal} files={session.files} />
         <Feed lines={feed} busy={busy} />
         <Answer text={plan.answer} />
+        <Learned path={session.path} items={plan.requirements} onAct={onAct} />
         {plan.action === "apply" &&
           (branch && !applied.includes(branch) ? (
             <Button variant="primary" className="self-start" disabled={busy} onClick={() => onApply(branch)}>
@@ -281,12 +313,15 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
       </>
     );
   }
+  // Planning a fix after testing belongs below the plan card, with the rest of the run.
+  const worked = feed.findIndex((line) => line.stage !== "plan");
+  const planned = worked < 0 ? feed.length : worked;
   return (
     <>
       <History turns={session.history} />
       <Asked text={session.goal} files={session.files} />
       {/* In the order it happened: reading, then the plan, then the work on it. */}
-      <Feed lines={feed.filter((line) => line.stage === "plan")} busy={busy && !plan} />
+      <Feed lines={feed.slice(0, planned)} busy={busy && !plan} />
       {plan && (
         <PlanCard plan={plan}>
           {plan.direct && !session.approved && (
@@ -335,8 +370,9 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
           )}
         </PlanCard>
       )}
+      {plan && <Learned path={session.path} items={plan.requirements} onAct={onAct} />}
       {session.approved && (
-        <Feed lines={feed.filter((line) => line.stage !== "plan")} busy={busy && !result} />
+        <Feed lines={feed.slice(planned)} busy={busy && !result} />
       )}
       {approval && (
         <div className={cn(CARD, "border-warning/50")}>
@@ -360,30 +396,13 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
       {result && (
         <>
           {result.tried && <Tested tried={result.tried} />}
-          <div className={cn(CARD, applied.includes(result.branch) ? "border-success/40" : "border-primary/50")}>
-            <h3 className="m-0 mb-1 text-sm font-semibold">
-              {applied.includes(result.branch) ? "Applied to your folder" : "Done. Your folder has not changed yet."}
-            </h3>
-            <p className="mt-0 mb-3 text-sm text-muted-foreground">
-              {applied.includes(result.branch)
-                ? "The new and changed files are in your project folder now."
-                : "Apply copies the changes into your project folder. You can also keep chatting first: the next message builds on this."}
-            </p>
-            <div className="flex gap-2">
-              {!applied.includes(result.branch) && (
-                <Button variant="primary" disabled={busy} onClick={() => onApply(result.branch)}>
-                  Apply to my folder
-                </Button>
-              )}
-              <Button onClick={onRun}>
-                <Play /> Run app
-              </Button>
-              <Button onClick={onChanges}>See changes</Button>
-              <Button variant="ghost" onClick={onOpenFolder}>
-                Open folder
-              </Button>
-            </div>
-          </div>
+          <p className="m-0 flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">
+            <Check className={cn("size-4", applied.includes(result.branch) && "text-success")} />
+            {applied.includes(result.branch) ? "Applied to your folder." : "Done. Your folder has not changed yet."}
+            <button type="button" className="text-foreground underline underline-offset-2" onClick={onShowPanel}>
+              {applied.includes(result.branch) ? "Run, publish or see the changes" : "Merge or publish it"} in the right panel
+            </button>
+          </p>
           {result.lessons.map((lesson) => (
             <div key={lesson} className={cn(CARD, "flex items-center gap-3 py-3")}>
               <Lightbulb className="size-4 shrink-0 text-warning" />
@@ -404,96 +423,113 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
               </Button>
             </div>
           ))}
-          <div className={CARD}>
-            <h3 className="m-0 mb-2 flex items-center gap-2 text-sm font-semibold">
-              <GitPullRequest className="size-4" /> Publish
-            </h3>
-            <p className="my-1 flex items-center gap-1.5 text-sm">
-              <GitBranch className="size-3.5 text-muted-foreground" />
-              <code className="font-mono text-xs">{result.branch}</code>
-              <CopyButton text={result.branch} title="Copy branch name" />
-            </p>
-            <p className="my-1 text-xs break-all text-muted-foreground">
-              The run's own copy is in {result.worktree}.
-              <CopyButton text={result.worktree} title="Copy folder path" />
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <Button disabled={busy || applied.includes(result.branch)} onClick={() => onApply(result.branch)}>
-                <GitCommitHorizontal /> {applied.includes(result.branch) ? "Committed" : "Commit to my folder"}
-              </Button>
-              <Button
-                disabled={busy || !result.canPublish || session.pushed || !!published}
-                onClick={() =>
-                  void onAct(async () => {
-                    await api.push();
-                    onSession({ ...session, pushed: true });
-                  })
-                }
-              >
-                <GitBranch /> {session.pushed ? "Pushed" : "Push branch"}
-              </Button>
-              <Button
-                disabled={busy || !result.canPublish || !!draft}
-                onClick={() =>
-                  void onAct(async () => {
-                    const next = await api.draft();
-                    onSession({ ...session, draft: next });
-                  })
-                }
-              >
-                <GitPullRequest /> Create pull request
-              </Button>
-            </div>
-            {!result.canPublish && (
-              <p className="mb-0 text-xs text-muted-foreground">
-                Push and pull request need a git remote called origin. This folder has none.
-              </p>
-            )}
-            {draft && (
-              <div className="mt-2 flex flex-col gap-2">
-                <Input
-                  value={draft.title}
-                  disabled={!!published}
-                  onChange={(e) => onSession({ ...session, draft: { ...draft, title: e.target.value } })}
-                />
-                <textarea
-                  rows={6}
-                  value={draft.body}
-                  disabled={!!published}
-                  onChange={(e) => onSession({ ...session, draft: { ...draft, body: e.target.value } })}
-                  className="rounded-lg border border-input bg-popover p-2.5 text-sm outline-none focus:border-primary"
-                />
-                {!published && (
-                  <Button
-                    variant="primary"
-                    className="self-start"
-                    disabled={busy}
-                    onClick={() =>
-                      void onAct(async () => {
-                        const sent = await api.publish(draft);
-                        onSession({ ...session, published: sent });
-                      })
-                    }
-                  >
-                    Push branch and open pull request
-                  </Button>
-                )}
-              </div>
-            )}
-            {published?.url && <p className="text-sm break-all">Pull request: {published.url}</p>}
-            {published?.pushedOnly && (
-              <p className="text-sm text-error">Pushed, but could not open the pull request: {published.pushedOnly}</p>
-            )}
-            <p className="mt-3 mb-0 text-xs text-muted-foreground">
-              {(["claude", "opencode", "codex"] as const)
-                .filter((cli) => result.usage[cli].calls > 0)
-                .map((cli) => `${CLI_NAMES[cli]} ${result.usage[cli].calls} calls`)
-                .join(" · ")}
-            </p>
-          </div>
         </>
       )}
     </>
+  );
+}
+
+type PublishProps = {
+  session: Session;
+  result: NonNullable<Session["result"]>;
+  busy: boolean;
+  applied: string[];
+  onApply: (branch: string) => void;
+  onSession: (session: Session) => void;
+  onAct: (work: () => Promise<void>) => Promise<void>;
+};
+
+/** What to do with a finished run's branch. It lives in the right panel. */
+export function Publish({ session, result, busy, applied, onApply, onSession, onAct }: PublishProps) {
+  const { draft, published } = session;
+  return (
+    <div className={cn(CARD, "p-3")}>
+      <h3 className="m-0 mb-2 flex items-center gap-2 text-sm font-semibold">
+        <GitPullRequest className="size-4" /> Publish
+      </h3>
+      <p className="my-1 flex items-center gap-1.5 text-sm">
+        <GitBranch className="size-3.5 text-muted-foreground" />
+        <code className="font-mono text-xs">{result.branch}</code>
+        <CopyButton text={result.branch} title="Copy branch name" />
+      </p>
+      <p className="my-1 text-xs break-all text-muted-foreground">
+        The run's own copy is in {result.worktree}.
+        <CopyButton text={result.worktree} title="Copy folder path" />
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button disabled={busy || applied.includes(result.branch)} onClick={() => onApply(result.branch)}>
+          <GitCommitHorizontal /> {applied.includes(result.branch) ? "Committed" : "Commit to my folder"}
+        </Button>
+        <Button
+          disabled={busy || !result.canPublish || session.pushed || !!published}
+          onClick={() =>
+            void onAct(async () => {
+              await api.push();
+              onSession({ ...session, pushed: true });
+            })
+          }
+        >
+          <GitBranch /> {session.pushed ? "Pushed" : "Push branch"}
+        </Button>
+        <Button
+          disabled={busy || !result.canPublish || !!draft}
+          onClick={() =>
+            void onAct(async () => {
+              const next = await api.draft();
+              onSession({ ...session, draft: next });
+            })
+          }
+        >
+          <GitPullRequest /> Create pull request
+        </Button>
+      </div>
+      {!result.canPublish && (
+        <p className="mb-0 text-xs text-muted-foreground">
+          Push and pull request need a git remote called origin. This folder has none.
+        </p>
+      )}
+      {draft && (
+        <div className="mt-2 flex flex-col gap-2">
+          <Input
+            value={draft.title}
+            disabled={!!published}
+            onChange={(e) => onSession({ ...session, draft: { ...draft, title: e.target.value } })}
+          />
+          <textarea
+            rows={6}
+            value={draft.body}
+            disabled={!!published}
+            onChange={(e) => onSession({ ...session, draft: { ...draft, body: e.target.value } })}
+            className="rounded-lg border border-input bg-popover p-2.5 text-sm outline-none focus:border-primary"
+          />
+          {!published && (
+            <Button
+              variant="primary"
+              className="self-start"
+              disabled={busy}
+              onClick={() =>
+                void onAct(async () => {
+                  const sent = await api.publish(draft);
+                  onSession({ ...session, published: sent });
+                })
+              }
+            >
+              Push branch and open pull request
+            </Button>
+          )}
+        </div>
+      )}
+      {published?.url && <p className="text-sm break-all">Pull request: {published.url}</p>}
+      {published?.pushedOnly && (
+        <p className="text-sm text-error">Pushed, but could not open the pull request: {published.pushedOnly}</p>
+      )}
+      <p className="mt-3 mb-0 text-xs text-muted-foreground">
+        {(["claude", "opencode", "codex"] as const)
+          .filter((cli) => result.usage[cli].calls > 0)
+          .map((cli) => `${CLI_NAMES[cli]} ${result.usage[cli].calls} calls`)
+          .join(" · ")}
+      </p>
+    </div>
   );
 }
 

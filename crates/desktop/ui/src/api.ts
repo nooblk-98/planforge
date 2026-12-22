@@ -5,6 +5,14 @@ export type StageName = "plan" | "work" | "review" | "test" | "publish";
 export type Cli = "claude" | "opencode" | "codex";
 export const CLI_NAMES: Record<Cli, string> = { claude: "Claude", opencode: "OpenCode", codex: "Codex" };
 
+export type Limits = {
+  plan: string | null;
+  windows: { label: string; used_percent: number; resets_at: number | string | null }[];
+  spent: [string, string][];
+};
+
+export type Presets = { saved: string[]; builtIn: string[]; active: string | null };
+
 export type Stage = {
   stage: StageName;
   cli: Cli;
@@ -22,6 +30,8 @@ export type Plan = {
   tasks: Task[];
   answer: string;
   direct?: boolean;
+  /** What this message added to the project's requirements. */
+  requirements: string[];
   /** "apply" or "commit": something the user can do to their folder with one click. */
   action?: string;
 };
@@ -59,7 +69,7 @@ export type Result = {
   worktree: string;
   lessons: string[];
   /** What running the built app showed. Missing for a small change. */
-  tried?: { passed: boolean; report: string } | null;
+  tried?: { passed: boolean; ran: boolean; report: string } | null;
   diff: string;
   canPublish: boolean;
   usage: { claude: Usage; opencode: Usage; codex: Usage };
@@ -88,6 +98,8 @@ export const api = {
   draft: () => invoke<Draft>("draft"),
   publish: (draft: Draft) => invoke<{ url?: string; pushedOnly?: string }>("publish_run", { draft }),
   stop: () => invoke<void>("stop"),
+  forgetRequirement: (path: string, requirement: string) =>
+    invoke<void>("forget_requirement", { path, requirement }),
   rememberLesson: (path: string, lesson: string) => invoke<void>("remember_lesson", { path, lesson }),
   projects: () => invoke<Project[]>("projects"),
   needsSetup: (path: string) => invoke<boolean>("needs_setup", { path }),
@@ -112,8 +124,13 @@ export const api = {
   renameProject: (path: string, name: string) => invoke<void>("rename_project", { path, name }),
   renameRun: (path: string, branch: string, title: string) => invoke<void>("rename_run", { path, branch, title }),
   deleteRun: (path: string, branch: string) => invoke<void>("delete_run", { path, branch }),
-  testProject: () => invoke<{ passed: boolean; report: string }>("test_project"),
+  testProject: () => invoke<{ passed: boolean; ran: boolean; report: string }>("test_project"),
   push: () => invoke<void>("push_run"),
+  limits: (cli: Cli) => invoke<Limits>("limits", { cli }),
+  presets: () => invoke<Presets>("presets"),
+  applyPreset: (name: string) => invoke<Stage[]>("apply_preset", { name }),
+  savePreset: (name: string) => invoke<Presets>("save_preset", { name }),
+  deletePreset: (name: string) => invoke<Presets>("delete_preset", { name }),
   setPrompt: (stage: StageName, prompt: string | null) => invoke<Stage[]>("set_prompt", { stage, prompt }),
   rounds: () => invoke<number>("rounds"),
   setRounds: (rounds: number) => invoke<void>("set_rounds", { rounds }),

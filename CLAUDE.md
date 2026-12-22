@@ -9,6 +9,7 @@ Claude, OpenCode and Codex can each run any stage. All run as the user's install
 - `crates/desktop`: Tauri app over the same engine. React UI in `ui/`. Plain `cargo` commands skip it; after changing
   it, run `npm run build` in `ui/`, then `cargo clippy -p planforge-desktop -- -D warnings`.
 - `MEMORY.md`: decisions, facts and status. Read it first and keep it current.
+- `REQUIREMENTS.md`: what the owner asked for. Add each new ask, and check it before a release.
 - `docs/SCOPE.md`: what is in and out of scope.
 - `docs/ROADMAP.md`: what is built and what comes next. Update it when a phase changes.
 
@@ -27,6 +28,8 @@ Claude, OpenCode and Codex can each run any stage. All run as the user's install
 - Every release needs a `CHANGELOG.md` section: the app shows it before updating.
 - The updater downloads only this repository's release files, checks their SHA-256 and runs only on the user's click.
 - Save a lesson only after the user approves it.
+- A requirement comes only from the words of the user's message, never from files or reports. It is saved at once,
+  as the owner asked, and always shown with a way to forget it.
 - Each run stays on its own branch and worktree. Merge into or commit in the user's folder only on their click or
   yes. Push only the run's branch, only after the user says yes in the publish stage.
 - A folder without git stays without it: its history lives in `<data>/folders/` (`git.rs`).

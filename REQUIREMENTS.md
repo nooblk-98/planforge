@@ -1,0 +1,31 @@
+# Requirements
+
+What the owner has asked PlanForge to do or be. Add each new ask here, and check the list before a release.
+
+## Shape
+- A CLI and a Windows desktop app over the same engine. Public repository.
+- The interface follows T3 Code and other open-source coding desktop apps, with PlanForge's own name and branding.
+- In-app updater that shows the changelog. A version bump builds and releases the Windows files by itself.
+- The app shows each CLI's sign-in status, and in the right panel how much of each subscription is used.
+
+## Stages
+- Plan, Work, Review, Test, Publish. Each has its own CLI (Claude, OpenCode or Codex), model (from the CLI's own
+  list), thinking level, skills (all used by default) and instructions the user can edit.
+- The composer shows a preset menu, the Plan → Publish row and an Edit button.
+- The planner itself decides whether to answer, make a small change, or hand off. No mode switch, and a simple
+  question is never an error.
+- Review and Test send work back until it passes, up to a limit the user sets. A test failure goes back to Plan.
+- Test runs the app. Publish means commit, push or create a pull request.
+- Permission levels: manual, auto, uninterrupted.
+
+## Working in a project
+- Any folder, with or without git. Never set git up in the home folder, Documents or a system folder.
+- Follow-ups stay in the same chat, in the order things happened. Long messages fold behind an expand button.
+- Every read, edit and command shows while it happens, and so do file changes with their diffs.
+- Attach files, `@` names a file, drag and drop, open the folder.
+- The right panel holds stage progress, file changes, Merge, Run app, See changes, Commit and Open folder. The chat
+  has no result cards, only a line. Publishing is in the panel too.
+- No test-command button under the composer.
+- "Run app" starts the project and shows it in a preview beside the chat.
+- The sidebar has New, Search and Projects, and a right-click menu (rename, delete and so on).
+- PlanForge remembers what the user asks a project to always do, so it is said once.

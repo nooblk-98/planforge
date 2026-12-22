@@ -227,9 +227,143 @@ pub struct Settings {
     pub rounds: Option<u32>,
     #[serde(default)]
     pub prompts: BTreeMap<Stage, String>,
+    /// Sets of stage choices the user saved by name.
+    #[serde(default)]
+    pub presets: BTreeMap<String, Preset>,
 }
 
+/// Which CLI, model and thinking level each stage uses.
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Preset {
+    pub clis: BTreeMap<Stage, Cli>,
+    pub models: BTreeMap<Stage, String>,
+    pub efforts: BTreeMap<Stage, String>,
+}
+
+/// The presets every user has. They keep the CLI each stage runs on.
+pub const BUILT_IN_PRESETS: [&str; 4] = ["Default", "Best quality", "Balanced", "Fast and cheap"];
+
+/// A built-in's Claude model and thinking level for plan, work, review, test and publish.
+/// Only Claude's model names are stable enough to write down.
+type Tier = [(&'static str, Option<&'static str>); 5];
+
+const BEST: Tier = [
+    ("opus", Some("high")),
+    ("opus", Some("high")),
+    ("opus", Some("high")),
+    ("sonnet", Some("high")),
+    ("sonnet", None),
+];
+const BALANCED: Tier = [
+    ("opus", None),
+    ("sonnet", None),
+    ("sonnet", None),
+    ("sonnet", None),
+    ("haiku", None),
+];
+const FAST: Tier = [
+    ("sonnet", Some("low")),
+    ("haiku", None),
+    ("sonnet", Some("low")),
+    ("haiku", None),
+    ("haiku", None),
+];
+
 impl Settings {
+    /// What the stages use now.
+    pub fn current(&self) -> Preset {
+        Preset {
+            clis: Stage::ALL.map(|s| (s, self.cli(s))).into(),
+            models: self.models.clone(),
+            efforts: self.efforts.clone(),
+        }
+    }
+
+    /// The saved names, then the built-in ones.
+    pub fn preset_names(&self) -> impl Iterator<Item = &str> {
+        self.presets
+            .keys()
+            .map(String::as_str)
+            .chain(BUILT_IN_PRESETS)
+    }
+
+    fn preset(&self, name: &str) -> Option<Preset> {
+        if let Some(saved) = self.presets.get(name) {
+            return Some(saved.clone());
+        }
+        let tier = match name {
+            "Default" => None,
+            "Best quality" => Some(BEST),
+            "Balanced" => Some(BALANCED),
+            "Fast and cheap" => Some(FAST),
+            _ => return None,
+        };
+        let mut preset = self.current();
+        let Some(tier) = tier else {
+            preset.models.clear();
+            preset.efforts.clear();
+            return Some(preset);
+        };
+        for (stage, (model, effort)) in Stage::ALL.into_iter().zip(tier) {
+            // Codex keeps its model and only thinks harder or less. OpenCode's levels
+            // depend on the model, so its stages stay as they are.
+            let (model, effort) = match self.cli(stage) {
+                Cli::Claude => (Some(model), effort),
+                Cli::Codex if name != "Balanced" => {
+                    let effort = if name == "Best quality" {
+                        "high"
+                    } else {
+                        "low"
+                    };
+                    (None, Some(effort))
+                }
+                Cli::Codex => {
+                    preset.efforts.remove(&stage);
+                    continue;
+                }
+                Cli::OpenCode => continue,
+            };
+            if let Some(model) = model {
+                preset.models.insert(stage, model.into());
+            }
+            match effort {
+                Some(effort) => preset.efforts.insert(stage, effort.into()),
+                None => preset.efforts.remove(&stage),
+            };
+        }
+        Some(preset)
+    }
+
+    /// The preset the stages match now, if any.
+    pub fn active_preset(&self) -> Option<&str> {
+        let current = self.current();
+        self.preset_names()
+            .find(|name| self.preset(name).is_some_and(|p| p == current))
+    }
+
+    pub fn apply_preset(&mut self, name: &str) -> Result<()> {
+        let Some(preset) = self.preset(name) else {
+            bail!("there is no preset called {name}");
+        };
+        self.clis = preset.clis;
+        self.models = preset.models;
+        self.efforts = preset.efforts;
+        Ok(())
+    }
+
+    pub fn save_preset(&mut self, name: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() || BUILT_IN_PRESETS.contains(&name) {
+            bail!("give the preset a name of its own");
+        }
+        self.presets.insert(name.to_owned(), self.current());
+        Ok(())
+    }
+
+    pub fn delete_preset(&mut self, name: &str) {
+        self.presets.remove(name);
+    }
+
     pub fn load(data: &Path) -> Result<Self> {
         let path = data.join("settings.json");
         if !path.exists() {
@@ -329,5 +463,37 @@ impl Settings {
             serde_json::to_string_pretty(self)?,
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_apply_save_and_are_recognised() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.active_preset(), Some("Default"));
+        settings.set_cli(Stage::Work, Cli::OpenCode).unwrap();
+        settings.set_model(Stage::Work, Some("a/b".into())).unwrap();
+        settings.apply_preset("Best quality").unwrap();
+        assert_eq!(settings.active_preset(), Some("Best quality"));
+        assert_eq!(settings.models[&Stage::Plan], "opus");
+        // The user's CLI and model for OpenCode stay.
+        assert_eq!(settings.cli(Stage::Work), Cli::OpenCode);
+        assert_eq!(settings.models[&Stage::Work], "a/b");
+
+        settings.save_preset("Mine").unwrap();
+        settings.apply_preset("Default").unwrap();
+        assert!(settings.models.is_empty());
+        settings.apply_preset("Mine").unwrap();
+        assert_eq!(settings.active_preset(), Some("Mine"));
+        settings
+            .set_effort(Stage::Plan, Some("low".into()))
+            .unwrap();
+        assert_eq!(settings.active_preset(), None);
+        settings.delete_preset("Mine");
+        assert!(settings.apply_preset("Mine").is_err());
+        assert!(settings.save_preset("Balanced").is_err());
     }
 }

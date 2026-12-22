@@ -9,12 +9,13 @@ use planforge_core::{
     clis::Clis,
     context::{self, Turn},
     git,
+    limits::{self, Limits},
     memory::{self, Memory},
     pipeline::{Approval, Event, Finished, Pipeline, Plan},
     process,
     publish::{self, Draft, Published},
     run, skills,
-    stage::{Agents, Cli, Permission, Settings, Stage},
+    stage::{Agents, Cli, Permission, Settings, Stage, BUILT_IN_PRESETS},
     update::Update,
     usage::Totals,
 };
@@ -349,6 +350,14 @@ async fn commit_folder(app: State<'_, App>, path: PathBuf, message: String) -> R
 
 /// Saves a lesson the user approved.
 #[tauri::command]
+async fn forget_requirement(path: PathBuf, requirement: String) -> Result<(), String> {
+    blocking(move || {
+        Memory::open(&memory::data_dir(), &git::root(&path)?)?.forget_requirement(&requirement)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn remember_lesson(path: PathBuf, lesson: String) -> Result<(), String> {
     blocking(move || Memory::open(&memory::data_dir(), &git::root(&path)?)?.add_lesson(&lesson))
         .await
@@ -620,6 +629,58 @@ async fn set_prompt(stage: Stage, prompt: Option<String>) -> Result<Vec<Value>, 
     blocking(move || settings_change(|s| s.set_prompt(stage, prompt))).await
 }
 
+/// The presets to choose from, and which one the stages match now.
+fn preset_view() -> Result<Value> {
+    let settings = Settings::load(&memory::data_dir())?;
+    let saved: Vec<&String> = settings.presets.keys().collect();
+    Ok(json!({
+        "saved": saved,
+        "builtIn": BUILT_IN_PRESETS,
+        "active": settings.active_preset(),
+    }))
+}
+
+#[tauri::command]
+async fn presets() -> Result<Value, String> {
+    blocking(preset_view).await
+}
+
+#[tauri::command]
+async fn apply_preset(name: String) -> Result<Vec<Value>, String> {
+    blocking(move || {
+        let data = memory::data_dir();
+        let mut settings = Settings::load(&data)?;
+        settings.apply_preset(&name)?;
+        settings.save(&data)?;
+        stage_views()
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_preset(name: String) -> Result<Value, String> {
+    blocking(move || {
+        let data = memory::data_dir();
+        let mut settings = Settings::load(&data)?;
+        settings.save_preset(&name)?;
+        settings.save(&data)?;
+        preset_view()
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_preset(name: String) -> Result<Value, String> {
+    blocking(move || {
+        let data = memory::data_dir();
+        let mut settings = Settings::load(&data)?;
+        settings.delete_preset(&name);
+        settings.save(&data)?;
+        preset_view()
+    })
+    .await
+}
+
 #[tauri::command]
 async fn rounds() -> Result<u32, String> {
     blocking(|| Ok(Settings::load(&memory::data_dir())?.rounds())).await
@@ -776,6 +837,12 @@ async fn status(cli: Cli) -> Result<Status, String> {
     blocking(move || Ok(account::status(cli))).await
 }
 
+/// How much of one subscription is used, asked of its CLI.
+#[tauri::command]
+async fn limits(cli: Cli) -> Result<Limits, String> {
+    blocking(move || limits::read(cli)).await
+}
+
 #[tauri::command]
 async fn check_update() -> Result<Option<Update>, String> {
     blocking(update::check).await
@@ -815,6 +882,8 @@ fn main() {
             commit_folder,
             publish_run,
             remember_lesson,
+            forget_requirement,
+            limits,
             projects,
             needs_setup,
             add_project,
@@ -842,6 +911,10 @@ fn main() {
             test_project,
             push_run,
             set_prompt,
+            presets,
+            apply_preset,
+            save_preset,
+            delete_preset,
             rounds,
             set_rounds,
             run_app,

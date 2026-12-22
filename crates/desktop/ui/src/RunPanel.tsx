@@ -1,6 +1,7 @@
-import { FileDiff as DiffIcon, FileMinus, FilePen, FilePlus, FolderOpen, GitBranch, GitCommitHorizontal, GitMerge } from "lucide-react";
-import { useState } from "react";
-import type { ProjectInfo, Stage } from "./api";
+import { FileDiff as DiffIcon, FileMinus, FilePen, FilePlus, FolderOpen, GitBranch, GitCommitHorizontal, GitMerge, Play } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { UsageCard } from "./UsageCard";
+import type { Cli, ProjectInfo, Stage, Status } from "./api";
 import type { FileDiff } from "./diff";
 import type { Steps } from "./steps";
 import { CARD, StepList } from "./Thread";
@@ -9,6 +10,7 @@ import { Button, cn, Input } from "./ui";
 type Props = {
   steps: Steps | null;
   stages: Stage[];
+  statuses: Partial<Record<Cli, Status>>;
   busy: boolean;
   /** The finished run that can be merged into the folder. */
   branch?: string;
@@ -21,10 +23,13 @@ type Props = {
   /** Opens the diff view at one file. */
   onChanges: (file: number) => void;
   onOpenFolder: () => void;
+  onRun: () => void;
+  /** What to do with a finished run's branch. */
+  publish?: ReactNode;
 };
 
 /** The right side: how the run is going, and what to do with what it made. */
-export function RunPanel({ steps, stages, busy, branch, applied, info, files, ...on }: Props) {
+export function RunPanel({ steps, stages, statuses, busy, branch, applied, info, files, ...on }: Props) {
   const [message, setMessage] = useState("");
   const uncommitted = info && !info.plain ? info.changes : 0;
   return (
@@ -85,11 +90,19 @@ export function RunPanel({ steps, stages, busy, branch, applied, info, files, ..
           <Button variant="primary" disabled={busy || !branch || applied} onClick={() => branch && on.onApply(branch)}>
             <GitMerge /> {applied ? "Applied" : "Merge into my folder"}
           </Button>
+          <Button onClick={on.onRun}>
+            <Play /> Run app
+          </Button>
+          <Button disabled={!files.length} onClick={() => on.onChanges(0)}>
+            <DiffIcon /> See changes
+          </Button>
           <Button variant="ghost" onClick={on.onOpenFolder}>
             <FolderOpen /> Open folder
           </Button>
         </div>
       </div>
+
+      {on.publish}
 
       {/* A folder without git has nothing to commit to. */}
       {!info?.plain && (
@@ -117,6 +130,8 @@ export function RunPanel({ steps, stages, busy, branch, applied, info, files, ..
           </form>
       </div>
       )}
+
+      <UsageCard statuses={statuses} busy={busy} />
     </aside>
   );
 }

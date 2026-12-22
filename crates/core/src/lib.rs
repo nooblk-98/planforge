@@ -7,6 +7,7 @@ pub mod clis;
 pub mod codex;
 pub mod context;
 pub mod git;
+pub mod limits;
 pub mod locate;
 pub mod memory;
 pub mod opencode;

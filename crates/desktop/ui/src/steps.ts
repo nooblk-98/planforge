@@ -8,7 +8,9 @@ export type RunEvent =
   | { type: "rejected"; task: number; feedback: string }
   | { type: "warning"; message: string }
   | { type: "trying"; attempt: number }
-  | { type: "tried"; passed: boolean }
+  | { type: "tried"; passed: boolean; ran: boolean; report: string }
+  | { type: "replanning"; round: number }
+  | { type: "replanned"; total: number }
   | { type: "activity"; stage: StageName; text: string }
   | { type: "changes"; diff: string };
 
@@ -49,6 +51,10 @@ export function feedLine(event: RunEvent, tasks: number): Line | null {
   const steps = apply(freshSteps(), event, tasks);
   if (event.type === "rejected") return { stage: "review", text: `Rejected: ${event.feedback}` };
   if (event.type === "committed") return { stage: "work", text: `Committed task ${event.task}/${tasks}` };
+  if (event.type === "tried") {
+    const [text] = steps.test.log;
+    return text ? { stage: "test", text } : null;
+  }
   for (const stage of STAGES) {
     const [text] = steps[stage].log;
     if (text) return { stage, text };
@@ -119,9 +125,19 @@ export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.n
       finish("review", "done");
       run("test", event.attempt > 1 ? `round ${event.attempt}` : "running the app", event.attempt > 1 ? `Running the app again (round ${event.attempt})` : "Running the app to test it");
       break;
-    case "tried":
-      next.test = { ...next.test, detail: event.passed ? "" : "did not pass" };
+    case "tried": {
+      const detail = event.passed ? "" : event.ran ? "did not pass" : "could not run";
+      const why = event.passed ? [] : [event.ran ? `Did not pass: ${event.report}` : event.report];
+      next.test = { ...next.test, detail, log: [...next.test.log, ...why] };
       finish("test", event.passed ? "done" : "failed");
+      break;
+    }
+    case "replanning":
+      finish("test", "failed");
+      run("plan", `fixing, round ${event.round}`, `Testing failed: planning the fix (round ${event.round})`);
+      break;
+    case "replanned":
+      finish("plan", "done");
       break;
     case "describing":
       finish("review", "done");

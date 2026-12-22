@@ -2,6 +2,7 @@
 use crate::{
     account::{sorted_efforts, Model},
     activity::Activity,
+    limits::{self, Limits},
     process,
     skills::SkillSet,
     stage::Agent,
@@ -46,6 +47,17 @@ impl OpenCode {
             bail!("opencode models failed: {}", out.stderr.trim());
         }
         Ok(parse_models(&out.stdout))
+    }
+
+    /// What OpenCode spent on this PC in the last 30 days. It reports no plan limits.
+    pub fn spent(&self) -> Result<Limits> {
+        let mut cmd = Command::new(&self.binary);
+        cmd.args(["stats", "--days", "30"]);
+        let out = process::run(cmd, "", Duration::from_secs(60))?;
+        if !out.success {
+            bail!("opencode stats failed: {}", out.stderr.trim());
+        }
+        Ok(limits::from_stats(&strip_colors(&out.stdout)))
     }
 
     /// Asks a question about `dir` with every tool but reading denied, and returns the reply.

@@ -11,7 +11,7 @@ export type Session = {
   pending?: string;
   plan?: Plan;
   /** What running the project on request showed. */
-  tried?: { passed: boolean; report: string };
+  tried?: { passed: boolean; ran: boolean; report: string };
   approved?: boolean;
   result?: Result;
   draft?: Draft;

@@ -13,13 +13,11 @@ import {
   Paperclip,
   ShieldCheck,
   Square,
-  Terminal,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, type Cli, type Permission, type Project, type Stage, type Status } from "./api";
-import { ModelPicker } from "./ModelPicker";
-import { TITLES } from "./steps";
+import { PresetBar } from "./PresetBar";
 import { Button, cn } from "./ui";
 import { folderName, projectName } from "./util";
 
@@ -35,6 +33,7 @@ type Props = {
   onPermission: (level: Permission) => void;
   onProject: (path: string) => void;
   onAddProject: () => void;
+  onSkills: () => void;
   onPlan: (project: Project, goal: string, test: string, setup: string, files: string[]) => void;
 };
 
@@ -53,9 +52,6 @@ const mentionAt = (text: string, cursor: number) => /(?:^|\s)@([^\s@]*)$/.exec(t
 export function Composer(props: Props) {
   const { project, stages, statuses, busy, onStages, onError } = props;
   const [goal, setGoal] = useState("");
-  const [test, setTest] = useState(project.test);
-  const [setup, setSetup] = useState(project.setup);
-  const [commands, setCommands] = useState(false);
   const [files, setFiles] = useState<string[]>([]);
   const [info, setInfo] = useState<{ branch: string | null; files: string[] }>({ branch: null, files: [] });
   const [cursor, setCursor] = useState(0);
@@ -65,10 +61,8 @@ export function Composer(props: Props) {
   const box = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    setTest(project.test);
-    setSetup(project.setup);
     box.current?.focus();
-  }, [project.path, project.test, project.setup]);
+  }, [project.path]);
 
   useEffect(() => setFiles([]), [project.path]);
 
@@ -123,7 +117,7 @@ export function Composer(props: Props) {
   const send = () => {
     if (busy || !goal.trim()) return;
     sent.current = goal.trim();
-    props.onPlan(project, goal.trim(), test, setup, files);
+    props.onPlan(project, goal.trim(), project.test, project.setup, files);
     setGoal("");
     setFiles([]);
   };
@@ -204,26 +198,6 @@ export function Composer(props: Props) {
           }}
           className="max-h-48 w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground"
         />
-        {commands && (
-          <div className="mb-1.5 grid grid-cols-2 gap-2 border-t pt-2">
-            {(
-              [
-                ["Test", test, setTest, "cargo test"],
-                ["Setup", setup, setSetup, "npm ci"],
-              ] as const
-            ).map(([name, value, set, hint]) => (
-              <label key={name} className="flex items-center gap-2 rounded-lg bg-muted px-2 text-xs text-muted-foreground">
-                {name}
-                <input
-                  value={value}
-                  placeholder={hint}
-                  onChange={(e) => set(e.target.value)}
-                  className="h-7 min-w-0 flex-1 bg-transparent font-mono text-foreground outline-none"
-                />
-              </label>
-            ))}
-          </div>
-        )}
         <div className="flex items-center gap-0.5">
           <Button variant="muted" size="icon" title="Attach files" onClick={() => void pickFiles()}>
             <Paperclip />
@@ -232,18 +206,13 @@ export function Composer(props: Props) {
             <AtSign />
           </Button>
           <span className="mx-1 h-4 border-l" />
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
-            {stages.map((stage) => (
-              <ModelPicker
-                key={stage.stage}
-                stage={stage}
-                label={TITLES[stage.stage]}
-                statuses={statuses}
-                onStages={onStages}
-                onError={onError}
-              />
-            ))}
-          </div>
+          <PresetBar
+            stages={stages}
+            statuses={statuses}
+            onStages={onStages}
+            onError={onError}
+            onSkills={props.onSkills}
+          />
           {busy ? (
             <Button variant="primary" size="icon" className="rounded-full" title="Stop" onClick={() => void api.stop()}>
               <Square className="fill-current" />
@@ -287,16 +256,6 @@ export function Composer(props: Props) {
           onClick={() => void api.openFolder(project.path).catch((e) => onError(String(e)))}
         >
           <ExternalLink /> Open folder
-        </Button>
-        <Button
-          variant="muted"
-          size="sm"
-          title="Test and setup commands"
-          className={cn(commands && "bg-accent")}
-          onClick={() => setCommands(!commands)}
-        >
-          <Terminal />
-          {test ? <span className="max-w-32 truncate font-mono font-normal">{test}</span> : "No test"}
         </Button>
         <Menu.Root>
           <Menu.Trigger render={<Button variant="muted" size="sm" title="Permission level" />}>

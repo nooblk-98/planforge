@@ -5,6 +5,7 @@
 use crate::{
     account::{sorted_efforts, Model},
     activity::Activity,
+    limits::{self, Limits},
     process,
     stage::Agent,
     usage::Usage,
@@ -39,6 +40,32 @@ impl Claude {
             cmd.env_remove(name);
         }
         cmd
+    }
+
+    /// Asks for the plan's limits, as `/usage` does. No prompt is sent.
+    pub fn limits(&self) -> Result<Limits> {
+        let mut cmd = self.command();
+        cmd.args([
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+        ]);
+        // Away from any project, so no project's settings or hooks take part.
+        cmd.current_dir(std::env::temp_dir());
+        let ask = concat!(
+            r#"{"type":"control_request","request_id":"start","request":{"subtype":"initialize"}}"#,
+            "\n",
+            r#"{"type":"control_request","request_id":"usage","request":{"subtype":"get_usage"}}"#,
+            "\n"
+        );
+        let line = process::ask_line(cmd, ask, self.timeout, |line| {
+            let value: Value = serde_json::from_str(line).ok()?;
+            (value["response"]["request_id"] == "usage").then_some(value)
+        })?;
+        limits::from_claude(&line)
     }
 
     pub fn signed_in(&self) -> Result<bool> {

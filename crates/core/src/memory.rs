@@ -5,7 +5,15 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const FILES: &[&str] = &["architecture.md", "decisions.md", "lessons.md"];
+const REQUIREMENTS: &str = "requirements.md";
+const FILES: &[&str] = &[
+    REQUIREMENTS,
+    "architecture.md",
+    "decisions.md",
+    "lessons.md",
+];
+/// Enough for a lasting rule; anything longer is a task, not a requirement.
+const MAX_REQUIREMENT: usize = 300;
 
 pub struct Memory {
     pub dir: PathBuf,
@@ -49,18 +57,56 @@ impl Memory {
         Ok(text)
     }
 
+    /// Keeps what the user asks of this project from now on, and returns what was new.
+    pub fn add_requirements(&self, asked: &[String]) -> Result<Vec<String>> {
+        let path = self.dir.join(REQUIREMENTS);
+        let mut text = fs::read_to_string(&path)?;
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        let mut added = Vec::new();
+        for requirement in asked {
+            let requirement: String = one_line(requirement)
+                .chars()
+                .take(MAX_REQUIREMENT)
+                .collect();
+            let line = format!("- {requirement}");
+            if requirement.is_empty() || text.lines().any(|l| l.eq_ignore_ascii_case(&line)) {
+                continue;
+            }
+            text += &line;
+            text.push('\n');
+            added.push(requirement);
+        }
+        if !added.is_empty() {
+            fs::write(path, text)?;
+        }
+        Ok(added)
+    }
+
+    pub fn forget_requirement(&self, requirement: &str) -> Result<()> {
+        let path = self.dir.join(REQUIREMENTS);
+        let line = format!("- {requirement}");
+        let kept: String = fs::read_to_string(&path)?
+            .lines()
+            .filter(|l| *l != line)
+            .map(|l| format!("{l}\n"))
+            .collect();
+        Ok(fs::write(path, kept)?)
+    }
+
     /// Call only with lessons the user approved. Bad memory repeats a mistake forever.
     pub fn add_lesson(&self, lesson: &str) -> Result<()> {
         let mut file = fs::OpenOptions::new()
             .append(true)
             .open(self.dir.join("lessons.md"))?;
-        writeln!(
-            file,
-            "- {}",
-            lesson.split_whitespace().collect::<Vec<_>>().join(" ")
-        )?;
+        writeln!(file, "- {}", one_line(lesson))?;
         Ok(())
     }
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Folder name plus a stable hash of the path, so two repos named `api` stay separate.
@@ -97,5 +143,21 @@ mod tests {
         a.add_lesson("use tabs").unwrap();
         assert!(a.as_prompt().unwrap().contains("use tabs"));
         assert_eq!(b.as_prompt().unwrap(), "");
+    }
+
+    #[test]
+    fn a_requirement_is_kept_once_until_forgotten() {
+        let data = tempfile::tempdir().unwrap();
+        let memory = Memory::open(data.path(), Path::new("/work/app")).unwrap();
+        let asked = [
+            "Use  tabs".to_owned(),
+            "use tabs".to_owned(),
+            " ".to_owned(),
+        ];
+        assert_eq!(memory.add_requirements(&asked).unwrap(), ["Use tabs"]);
+        assert!(memory.add_requirements(&asked).unwrap().is_empty());
+        assert!(memory.as_prompt().unwrap().contains("- Use tabs"));
+        memory.forget_requirement("Use tabs").unwrap();
+        assert_eq!(memory.as_prompt().unwrap(), "");
     }
 }
