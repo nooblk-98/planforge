@@ -21,8 +21,9 @@ pub fn root(dir: &Path) -> Result<PathBuf> {
     ))
 }
 
-pub fn has_uncommitted_changes(repo: &Path) -> Result<bool> {
-    Ok(!git(repo, &["status", "--porcelain"])?.trim().is_empty())
+/// One line per changed or new file, ignored files left out.
+pub fn changes(repo: &Path) -> Result<String> {
+    git(repo, &["status", "--porcelain"])
 }
 
 pub fn add_worktree(repo: &Path, path: &Path, branch: &str) -> Result<()> {

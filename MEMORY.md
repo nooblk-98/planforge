@@ -26,5 +26,7 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - T3 Code's web app is about 424,000 lines tied to its own server, so forking it does not fit a Rust backend.
 
 ## Status
-- Built: engine and CLI. The loop passes tests with fake CLIs.
-- Not yet done: a run with real signed-in Claude and OpenCode, a run on Windows, the desktop UI, SSH remotes, sandboxing.
+- Built: engine and CLI. The loop passes tests with fake CLIs. Run records hold usage and outcome; `--setup`
+  prepares each new worktree.
+- CI builds and tests on Windows, but the end-to-end tests with fake CLIs are Unix-only.
+- Not yet done: a run with real signed-in Claude and OpenCode, including on Windows, the desktop UI, SSH remotes, sandboxing.

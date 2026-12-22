@@ -7,3 +7,4 @@ pub mod memory;
 pub mod opencode;
 pub mod pipeline;
 pub mod process;
+pub mod usage;

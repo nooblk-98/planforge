@@ -1,5 +1,5 @@
 //! OpenCode as the coder, using the provider login from `opencode auth login`.
-use crate::process;
+use crate::{process, usage::Usage};
 use anyhow::{bail, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -28,7 +28,8 @@ impl OpenCode {
     }
 
     /// Lets OpenCode edit files in `dir` and returns its closing message.
-    pub fn code(&self, dir: &Path, prompt: &str) -> Result<String> {
+    /// What the call spent is added to `usage`, even when it fails.
+    pub fn code(&self, dir: &Path, prompt: &str, usage: &mut Usage) -> Result<String> {
         let mut cmd = Command::new(&self.binary);
         cmd.current_dir(dir)
             .env("OPENCODE_CONFIG_CONTENT", PERMISSIONS)
@@ -36,8 +37,9 @@ impl OpenCode {
         if let Some(model) = &self.model {
             cmd.args(["--model", model]);
         }
+        usage.calls += 1;
         let out = process::run(cmd, prompt, self.timeout)?;
-        let (text, error) = parse_events(&out.stdout);
+        let (text, error) = parse_events(&out.stdout, usage);
         if let Some(error) = error {
             bail!("OpenCode failed: {error}");
         }
@@ -52,7 +54,7 @@ impl OpenCode {
 }
 
 /// Reads the JSON lines from `opencode run --format json`.
-fn parse_events(stdout: &str) -> (String, Option<String>) {
+fn parse_events(stdout: &str, usage: &mut Usage) -> (String, Option<String>) {
     let mut text = String::new();
     let mut error = None;
     for event in stdout
@@ -61,6 +63,17 @@ fn parse_events(stdout: &str) -> (String, Option<String>) {
     {
         match event["type"].as_str() {
             Some("text") => text = event["part"]["text"].as_str().unwrap_or("").to_owned(),
+            // One per model request, each with only that request's numbers.
+            Some("step_finish") => {
+                let part = &event["part"];
+                let tokens = |v: &Value| v.as_u64().unwrap_or(0);
+                usage.input_tokens += tokens(&part["tokens"]["input"]);
+                usage.output_tokens +=
+                    tokens(&part["tokens"]["output"]) + tokens(&part["tokens"]["reasoning"]);
+                usage.cache_read_tokens += tokens(&part["tokens"]["cache"]["read"]);
+                usage.cache_write_tokens += tokens(&part["tokens"]["cache"]["write"]);
+                usage.cost_usd += part["cost"].as_f64().unwrap_or(0.0);
+            }
             Some("error") => {
                 let e = &event["error"];
                 let message = e["data"]["message"].as_str().or_else(|| e["name"].as_str());

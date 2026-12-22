@@ -2,7 +2,7 @@
 //!
 //! PlanForge never reads, stores or sends Claude credentials. It starts the
 //! unmodified `claude` program, which uses the login from `claude auth login`.
-use crate::process;
+use crate::{process, usage::Usage};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -47,7 +47,14 @@ impl Claude {
 
     /// Asks a question about `dir` and returns an answer that matches `schema`.
     /// Claude can only read here: writing is OpenCode's job.
-    pub fn ask<T: DeserializeOwned>(&self, dir: &Path, prompt: &str, schema: &Value) -> Result<T> {
+    /// What the call spent is added to `usage`, even when it fails.
+    pub fn ask<T: DeserializeOwned>(
+        &self,
+        dir: &Path,
+        prompt: &str,
+        schema: &Value,
+        usage: &mut Usage,
+    ) -> Result<T> {
         let mut cmd = self.command();
         cmd.current_dir(dir)
             .args(["-p", "--output-format", "json"])
@@ -58,10 +65,24 @@ impl Claude {
         if let Some(model) = &self.model {
             cmd.args(["--model", model]);
         }
+        usage.calls += 1;
         let out = process::run(cmd, prompt, self.timeout)?;
+        add_usage(&out.stdout, usage);
         parse_answer(&out.stdout)
             .with_context(|| format!("Claude failed. {}", process::tail(out.stderr.trim(), 2000)))
     }
+}
+
+fn add_usage(stdout: &str, usage: &mut Usage) {
+    let Ok(result) = serde_json::from_str::<Value>(stdout.trim()) else {
+        return;
+    };
+    let tokens = |name: &str| result["usage"][name].as_u64().unwrap_or(0);
+    usage.input_tokens += tokens("input_tokens");
+    usage.output_tokens += tokens("output_tokens");
+    usage.cache_read_tokens += tokens("cache_read_input_tokens");
+    usage.cache_write_tokens += tokens("cache_creation_input_tokens");
+    usage.cost_usd += result["total_cost_usd"].as_f64().unwrap_or(0.0);
 }
 
 fn parse_answer<T: DeserializeOwned>(stdout: &str) -> Result<T> {

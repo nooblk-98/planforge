@@ -1,6 +1,7 @@
 //! Runs the whole loop against fake CLIs, so no subscription is used.
 #![cfg(unix)]
 use planforge_core::{claude::Claude, memory::Memory, opencode::OpenCode, pipeline::*};
+use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -31,7 +32,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 const CLAUDE: &str = r#"
 prompt=$(cat)
-say() { printf '{"type":"result","is_error":false,"structured_output":%s}' "$1"; }
+say() { printf '{"type":"result","is_error":false,"total_cost_usd":0.5,"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":3,"cache_creation_input_tokens":2},"structured_output":%s}' "$1"; }
 case "$prompt" in
   "Plan this"*) say '{"summary":"s","tasks":[{"title":"Add hello","instructions":"write hello.txt","acceptance":["says hello"]}]}' ;;
   "Review this"*) say '{"approved":true,"feedback":""}' ;;
@@ -45,6 +46,7 @@ case "$(cat)" in
   *"attempt was rejected"*) echo hello > hello.txt ;;
   *) echo wrong > hello.txt ;;
 esac
+echo '{"type":"step_finish","part":{"cost":0.25,"tokens":{"input":7,"output":4,"reasoning":1,"cache":{"read":6,"write":0}}}}'
 echo '{"type":"text","part":{"text":"done"}}'
 "#;
 
@@ -68,6 +70,15 @@ fn run(
     setup: &Setup,
     opencode: &str,
     timeout: Duration,
+) -> (anyhow::Result<Finished>, Vec<String>) {
+    run_with_setup(setup, opencode, timeout, None)
+}
+
+fn run_with_setup(
+    setup: &Setup,
+    opencode: &str,
+    timeout: Duration,
+    setup_command: Option<&str>,
 ) -> (anyhow::Result<Finished>, Vec<String>) {
     let bin = setup.dir.path();
     let data = bin.join("data");
@@ -93,8 +104,10 @@ fn run(
         repo: setup.repo.clone(),
         data,
         memory: &memory,
+        setup_command: setup_command.map(str::to_owned),
         test_command: Some("grep -q hello hello.txt".into()),
         on_event: &on_event,
+        usage: Default::default(),
     };
     let plan = pipeline.plan("say hello").unwrap();
     let result = pipeline.execute("say hello", &plan);
@@ -159,4 +172,80 @@ fn a_stuck_agent_is_stopped_with_its_children() {
         .unwrap()
         .to_string()
         .contains("did not finish within 1 seconds"));
+}
+
+/// The single run record written under `data`.
+fn record(setup: &Setup) -> Value {
+    let projects = setup.dir.path().join("data/projects");
+    let project = fs::read_dir(projects).unwrap().next().unwrap().unwrap();
+    let mut runs = fs::read_dir(project.path().join("runs")).unwrap();
+    let text = fs::read_to_string(runs.next().unwrap().unwrap().path()).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn a_passed_run_records_usage_and_results() {
+    let s = setup();
+    run(&s, OPENCODE, Duration::from_secs(20)).0.unwrap();
+    let record = record(&s);
+    assert_eq!(record["outcome"], "passed");
+    assert_eq!(record["tasks"][0]["attempts"], 2);
+    assert_eq!(record["tasks"][0]["passed"], true);
+    assert_eq!(
+        record["tasks"][0]["rejections"].as_array().unwrap().len(),
+        1
+    );
+    // Plan, review and lessons.
+    assert_eq!(
+        record["usage"]["claude"],
+        json!({"calls":3,"input_tokens":30,"output_tokens":15,"cache_read_tokens":9,
+            "cache_write_tokens":6,"cost_usd":1.5})
+    );
+    assert_eq!(
+        record["usage"]["opencode"],
+        json!({"calls":2,"input_tokens":14,"output_tokens":10,"cache_read_tokens":12,
+            "cache_write_tokens":0,"cost_usd":0.5})
+    );
+}
+
+#[test]
+fn a_failed_run_is_recorded_with_its_reason() {
+    let s = setup();
+    let (result, _) = run(
+        &s,
+        "cat >/dev/null; echo wrong > hello.txt",
+        Duration::from_secs(20),
+    );
+    assert!(result.is_err());
+    let record = record(&s);
+    assert_eq!(record["outcome"], "failed");
+    assert!(record["error"].as_str().unwrap().contains("still fails"));
+    assert_eq!(record["tasks"][0]["passed"], false);
+    assert_eq!(record["usage"]["opencode"]["calls"], 3);
+}
+
+#[test]
+fn setup_runs_in_the_worktree_before_coding() {
+    let s = setup();
+    fs::write(s.repo.join(".gitignore"), "deps\n").unwrap();
+    git(&s.repo, &["add", ".gitignore"]);
+    git(&s.repo, &["commit", "-qm", "ignore deps"]);
+    // OpenCode only succeeds if the dependency is already there.
+    let opencode = "cat >/dev/null; test -f deps && echo hello > hello.txt";
+    let (result, events) =
+        run_with_setup(&s, opencode, Duration::from_secs(20), Some("touch deps"));
+    result.unwrap();
+    assert_eq!(events[..3], ["Planning", "SettingUp", "Coding"]);
+    assert!(!s.repo.join("deps").exists());
+}
+
+#[test]
+fn setup_that_fails_or_leaves_files_stops_before_coding() {
+    for (command, message) in [("exit 1", "failed"), ("touch stray", "would be committed")] {
+        let s = setup();
+        let (result, events) = run_with_setup(&s, OPENCODE, Duration::from_secs(20), Some(command));
+        assert!(result.err().unwrap().to_string().contains(message));
+        assert!(!events.contains(&"Coding".to_owned()));
+        assert_eq!(record(&s)["outcome"], "failed");
+    }
 }
