@@ -114,9 +114,10 @@ export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.n
       run("review", "looking for lessons", "Looking for lessons");
       break;
     case "trying":
+      finish("plan", "done");
       finish("work", "done");
       finish("review", "done");
-      run("test", event.attempt > 1 ? "running it again" : "running the app", "Running the app to test it");
+      run("test", event.attempt > 1 ? `round ${event.attempt}` : "running the app", event.attempt > 1 ? `Running the app again (round ${event.attempt})` : "Running the app to test it");
       break;
     case "tried":
       next.test = { ...next.test, detail: event.passed ? "" : "did not pass" };

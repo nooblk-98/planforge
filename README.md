@@ -56,6 +56,9 @@ You approve the plan first. Work happens on a new branch in a separate folder, s
 After each run PlanForge prints what Claude and OpenCode used, and saves a JSON record with the usage, attempts and
 outcome. The dollar figures are the CLIs' estimates, not a subscription bill.
 
+Right-click a project or chat to rename or remove it. "Run the project" in the chat runs it with the Test stage's
+agent. "Settings", then "Agents", edits what each stage is told to do.
+
 ## The five stages
 
 A run shows one line per stage with a spinner, then a tick or a cross and the time it took.

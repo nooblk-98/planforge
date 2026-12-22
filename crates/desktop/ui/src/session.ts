@@ -10,8 +10,12 @@ export type Session = {
   /** The branch of an earlier run of this conversation that is not in the folder yet. */
   pending?: string;
   plan?: Plan;
+  /** What running the project on request showed. */
+  tried?: { passed: boolean; report: string };
   approved?: boolean;
   result?: Result;
   draft?: Draft;
   published?: { url?: string; pushedOnly?: string };
+  /** The branch went to origin without a pull request. */
+  pushed?: boolean;
 };

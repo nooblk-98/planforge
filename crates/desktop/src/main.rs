@@ -31,6 +31,9 @@ const AGENT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 #[derive(Clone, Serialize, Deserialize)]
 struct Project {
     path: PathBuf,
+    /// What the user renamed it to. `None` shows the folder's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     /// Both commands are typed by the user, never suggested by a model.
     #[serde(default)]
     test: String,
@@ -193,7 +196,12 @@ async fn plan(
     follow_up: bool,
 ) -> Result<Plan, String> {
     with_run(&app, move |current| {
-        let project = Project { path, test, setup };
+        let project = Project {
+            path,
+            name: None,
+            test,
+            setup,
+        };
         remember(&project)?;
         current.run = None;
         let from = current
@@ -211,8 +219,8 @@ async fn plan(
         let plan = with_pipeline(&handle, &project, from.as_ref(), &mut usage, |p| {
             p.plan_with(&goal, &context)
         })?;
-        // An answer leaves nothing to run.
-        if !plan.tasks.is_empty() {
+        // An answer leaves nothing to run, unless it is a request to run the project.
+        if !plan.tasks.is_empty() || plan.action == "test" {
             current.run = Some(Run {
                 project,
                 goal,
@@ -364,7 +372,11 @@ fn save_projects(projects: &[Project]) -> Result<()> {
 fn remember(project: &Project) -> Result<()> {
     let mut projects = load_projects()?;
     match projects.iter_mut().find(|p| p.path == project.path) {
-        Some(saved) => *saved = project.clone(),
+        Some(saved) => {
+            let name = project.name.clone().or_else(|| saved.name.take());
+            *saved = project.clone();
+            saved.name = name;
+        }
         None => projects.push(project.clone()),
     }
     save_projects(&projects)
@@ -397,7 +409,7 @@ async fn projects() -> Result<Vec<Value>, String> {
             .map(|p| {
                 // A moved or deleted folder still shows, so it can be removed.
                 let runs = history(&p.path).unwrap_or_default();
-                Ok(json!({ "path": p.path, "test": p.test, "setup": p.setup, "runs": runs }))
+                Ok(json!({ "path": p.path, "name": p.name, "test": p.test, "setup": p.setup, "runs": runs }))
             })
             .collect()
     })
@@ -422,6 +434,7 @@ async fn add_project(path: PathBuf, set_up: bool) -> Result<PathBuf, String> {
         if !load_projects()?.iter().any(|p| p.path == path) {
             remember(&Project {
                 path: path.clone(),
+                name: None,
                 test: String::new(),
                 setup: String::new(),
             })?;
@@ -433,7 +446,15 @@ async fn add_project(path: PathBuf, set_up: bool) -> Result<PathBuf, String> {
 
 #[tauri::command]
 async fn save_project(path: PathBuf, test: String, setup: String) -> Result<(), String> {
-    blocking(move || remember(&Project { path, test, setup })).await
+    blocking(move || {
+        remember(&Project {
+            path,
+            name: None,
+            test,
+            setup,
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -493,6 +514,114 @@ async fn remove_project(path: PathBuf) -> Result<(), String> {
     .await
 }
 
+#[tauri::command]
+async fn rename_project(path: PathBuf, name: String) -> Result<(), String> {
+    blocking(move || {
+        let mut projects = load_projects()?;
+        let project = projects
+            .iter_mut()
+            .find(|p| p.path == path)
+            .context("That project is not in the list.")?;
+        project.name = Some(name.trim().to_owned()).filter(|n| !n.is_empty());
+        save_projects(&projects)
+    })
+    .await
+}
+
+/// The record of the run on `branch`, and its worktree's name.
+fn run_record(path: &Path, branch: &str) -> Result<(PathBuf, String)> {
+    let id = branch
+        .strip_prefix("planforge/")
+        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+        .context("That is not a PlanForge run.")?;
+    let runs = Memory::open(&memory::data_dir(), &git::root(path)?)?
+        .dir
+        .join("runs");
+    Ok((runs.join(format!("{id}.json")), id.to_owned()))
+}
+
+#[tauri::command]
+async fn rename_run(path: PathBuf, branch: String, title: String) -> Result<(), String> {
+    blocking(move || {
+        let (record, _) = run_record(&path, &branch)?;
+        let mut run: Value = serde_json::from_str(&fs::read_to_string(&record)?)?;
+        run["title"] = json!(title.trim());
+        fs::write(&record, serde_json::to_string_pretty(&run)?)?;
+        Ok(())
+    })
+    .await
+}
+
+/// Forgets a past run and removes its copy of the files. Its branch stays, so work that
+/// was never applied is not lost.
+#[tauri::command]
+async fn delete_run(app: State<'_, App>, path: PathBuf, branch: String) -> Result<(), String> {
+    with_run(&app, move |current| {
+        let (record, id) = run_record(&path, &branch)?;
+        let worktree = memory::data_dir().join("worktrees").join(id);
+        if worktree.is_dir() {
+            git::remove_worktree(&git::root(&path)?, &worktree, None)?;
+        }
+        fs::remove_file(record)?;
+        if current.last.as_ref().is_some_and(|l| l.branch == branch) {
+            current.last = None;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Runs the project as it is, because the user asked in the chat.
+#[tauri::command]
+async fn test_project(handle: AppHandle, app: State<'_, App>) -> Result<Value, String> {
+    with_run(&app, move |current| {
+        let run = current.run.as_mut().context("Ask again first.")?;
+        let tried = with_pipeline(
+            &handle,
+            &run.project,
+            run.from.as_ref(),
+            &mut run.usage,
+            |p| p.check_app(&run.goal),
+        )?;
+        Ok(json!(tried))
+    })
+    .await
+}
+
+/// The user chose Push: the run's branch goes to `origin`, with no pull request.
+#[tauri::command]
+async fn push_run(app: State<'_, App>) -> Result<(), String> {
+    with_run(&app, move |current| {
+        let run = current.run.as_ref().context("There is no finished run.")?;
+        let done = run.finished.as_ref().context("There is no finished run.")?;
+        publish::push(&git::root(&run.project.path)?, &done.branch)
+    })
+    .await
+}
+
+fn settings_change(change: impl FnOnce(&mut Settings)) -> Result<Vec<Value>> {
+    let data = memory::data_dir();
+    let mut settings = Settings::load(&data)?;
+    change(&mut settings);
+    settings.save(&data)?;
+    stage_views()
+}
+
+#[tauri::command]
+async fn set_prompt(stage: Stage, prompt: Option<String>) -> Result<Vec<Value>, String> {
+    blocking(move || settings_change(|s| s.set_prompt(stage, prompt))).await
+}
+
+#[tauri::command]
+async fn rounds() -> Result<u32, String> {
+    blocking(|| Ok(Settings::load(&memory::data_dir())?.rounds())).await
+}
+
+#[tauri::command]
+async fn set_rounds(rounds: u32) -> Result<(), String> {
+    blocking(move || settings_change(|s| s.rounds = Some(rounds)).map(drop)).await
+}
+
 fn stage_views() -> Result<Vec<Value>> {
     let data = memory::data_dir();
     let settings = Settings::load(&data)?;
@@ -502,6 +631,8 @@ fn stage_views() -> Result<Vec<Value>> {
             Ok(json!({
                 "stage": stage,
                 "cli": settings.cli(stage),
+                "prompt": settings.prompts.get(&stage),
+                "defaultPrompt": stage.default_prompt(),
                 "choices": stage.choices(),
                 "model": settings.models.get(&stage),
                 "effort": settings.efforts.get(&stage),
@@ -641,6 +772,14 @@ fn main() {
             check_update,
             update_now,
             app_version,
+            rename_project,
+            rename_run,
+            delete_run,
+            test_project,
+            push_run,
+            set_prompt,
+            rounds,
+            set_rounds,
         ])
         .run(tauri::generate_context!())
         .expect("the window could not open");

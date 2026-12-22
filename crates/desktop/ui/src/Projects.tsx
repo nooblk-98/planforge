@@ -1,7 +1,7 @@
 import { Folder, FolderPlus } from "lucide-react";
 import type { Project } from "./api";
 import { Button } from "./ui";
-import { folderName } from "./util";
+import { projectName } from "./util";
 
 export function Projects(props: { projects: Project[]; onOpen: (path: string) => void; onAdd: () => void; onManage: () => void }) {
   return (
@@ -17,7 +17,7 @@ export function Projects(props: { projects: Project[]; onOpen: (path: string) =>
         {props.projects.map((p) => (
           <button key={p.path} type="button" onClick={() => props.onOpen(p.path)} className="rounded-xl border bg-card p-4 text-left hover:border-input hover:bg-accent">
             <Folder className="size-5 text-muted-foreground" />
-            <div className="mt-2 text-sm font-medium">{folderName(p.path)}</div>
+            <div className="mt-2 text-sm font-medium">{projectName(p)}</div>
             <div className="truncate text-xs text-muted-foreground">{p.path}</div>
             <div className="mt-2 text-xs text-muted-foreground">{p.runs.length} runs</div>
           </button>

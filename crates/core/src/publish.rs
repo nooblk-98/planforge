@@ -18,6 +18,11 @@ pub enum Published {
     PushedOnly(String),
 }
 
+/// Pushes the run's branch and nothing else.
+pub fn push(repo: &Path, branch: &str) -> Result<()> {
+    git::push(repo, branch)
+}
+
 /// Pushes the run's branch, then opens a pull request with the user's `gh`.
 pub fn publish(repo: &Path, branch: &str, base: Option<&str>, draft: &Draft) -> Result<Published> {
     git::push(repo, branch)?;

@@ -9,7 +9,7 @@ import { ModelPicker } from "./ModelPicker";
 import { STAGES, TITLES } from "./steps";
 import { Button, cn, Dot, Input, Segmented, Spinner } from "./ui";
 import type { Updater } from "./update";
-import { folderName, type Theme } from "./util";
+import { projectName, type Theme } from "./util";
 
 export const SECTIONS = [
   { id: "general", label: "General", icon: <Monitor /> },
@@ -117,6 +117,7 @@ export function Settings(props: Props) {
               ]}
             />
           </Row>
+          <Rounds onError={props.onError} />
           <Row title="Data folder" detail={data} />
           <Row title="Shortcuts" detail="Ctrl N new run · Ctrl K search · Ctrl , settings · Esc back" />
         </Group>
@@ -162,9 +163,12 @@ export function Settings(props: Props) {
       {section === "agents" && (
         <Group title="Agents">
           {stages.map((stage) => (
-            <Row key={stage.stage} title={TITLES[stage.stage]} detail={ABOUT[stage.stage]}>
-              <ModelPicker stage={stage} variant="outline" statuses={statuses} onStages={props.onStages} onError={props.onError} label={CLI_NAMES[stage.cli]} />
-            </Row>
+            <div key={stage.stage}>
+              <Row title={TITLES[stage.stage]} detail={ABOUT[stage.stage]}>
+                <ModelPicker stage={stage} variant="outline" statuses={statuses} onStages={props.onStages} onError={props.onError} label={CLI_NAMES[stage.cli]} />
+              </Row>
+              <Instructions stage={stage} onStages={props.onStages} onError={props.onError} />
+            </div>
           ))}
         </Group>
       )}
@@ -270,6 +274,66 @@ function Skills({ stages, onStages, onError }: Props) {
   );
 }
 
+function Rounds({ onError }: { onError: (e: string) => void }) {
+  const [rounds, setRounds] = useState(3);
+  useEffect(() => {
+    api.rounds().then(setRounds, () => {});
+  }, []);
+  return (
+    <Row title="Fix rounds" detail="How many times Review or Test may send work back before the run gives up.">
+      <Segmented<string>
+        value={String(rounds)}
+        onChange={(value) => {
+          setRounds(Number(value));
+          void api.setRounds(Number(value)).catch((e) => onError(String(e)));
+        }}
+        options={["1", "2", "3", "5", "10"].map((n) => ({ value: n, label: n }))}
+      />
+    </Row>
+  );
+}
+
+/** What a stage's agent is told to do, editable. */
+function Instructions({ stage, onStages, onError }: { stage: Stage; onStages: (s: Stage[]) => void; onError: (e: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState(stage.prompt ?? stage.defaultPrompt);
+  const save = (prompt: string | null) =>
+    api.setPrompt(stage.stage, prompt).then(
+      (next) => {
+        onStages(next);
+        onError("");
+        if (prompt === null) setText(stage.defaultPrompt);
+      },
+      (e) => onError(String(e)),
+    );
+  return (
+    <div className="px-4 pb-3">
+      <button type="button" onClick={() => setOpen(!open)} className="text-xs font-medium text-primary hover:underline">
+        {open ? "Hide instructions" : stage.prompt ? "Instructions (yours)" : "Edit instructions"}
+      </button>
+      {open && (
+        <div className="mt-2 flex flex-col gap-2">
+          <textarea
+            rows={8}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onBlur={() => void save(text)}
+            className="rounded-lg border border-input bg-popover p-2.5 text-xs leading-relaxed outline-none focus:border-primary"
+          />
+          <div className="flex items-center gap-2">
+            <span className="flex-1 text-xs text-muted-foreground">
+              Saved when you click away. The goal, the diff and the safety rules are added after your text.
+            </span>
+            <Button variant="ghost" size="sm" disabled={!stage.prompt} onClick={() => void save(null)}>
+              Reset to default
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ProjectRow({ project, onRefresh, onError }: { project: Project; onRefresh: () => Promise<void>; onError: (e: string) => void }) {
   const [test, setTest] = useState(project.test);
   const [setup, setSetup] = useState(project.setup);
@@ -281,7 +345,7 @@ function ProjectRow({ project, onRefresh, onError }: { project: Project; onRefre
     <div className="p-4">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium">{folderName(project.path)}</div>
+          <div className="text-sm font-medium">{projectName(project)}</div>
           <div className="truncate text-xs text-muted-foreground">{project.path}</div>
         </div>
         <Button variant="muted" size="sm" title="Forgets the project. Its files stay." onClick={() => void api.removeProject(project.path).then(onRefresh)}>
@@ -309,7 +373,7 @@ function MemorySection({ projects }: { projects: Project[] }) {
   return (
     <>
       {projects.map((p) => (
-        <Group key={p.path} title={folderName(p.path)}>
+        <Group key={p.path} title={projectName(p)}>
           <div className="p-4">
             <pre className="m-0 font-sans text-sm whitespace-pre-wrap">
               {memories[p.path]?.text.trim() || "Nothing remembered yet."}

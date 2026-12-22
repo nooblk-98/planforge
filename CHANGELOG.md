@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0
+- Ask it to run or check the project and it does, with the Test stage's agent, and reports what works.
+- Review and Test send work back until it passes, up to the limit you set in Settings (3 by default).
+- Publish offers three choices: commit to your folder, push the branch, or create a pull request.
+- Right-click a project or chat: new chat, open folder, copy path, rename, remove or delete.
+- Settings, Agents: edit each stage's instructions, or reset them to the default.
+
 ## 0.10.2
 - When your folder has its own version of a file a run wrote, Apply now asks which to keep, instead of failing
   with an empty message. Replaced files are kept in a backup.

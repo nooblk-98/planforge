@@ -167,7 +167,7 @@ fn failed_test_is_retried_then_reviewed_and_committed() {
 }
 
 #[test]
-fn stops_after_two_retries_without_committing() {
+fn stops_after_the_allowed_retries_without_committing() {
     let s = setup();
     let (result, events) = run(
         &s,
@@ -178,8 +178,8 @@ fn stops_after_two_retries_without_committing() {
         .err()
         .unwrap()
         .to_string()
-        .contains("still fails after 2 retries"));
-    assert_eq!(events.iter().filter(|e| *e == "Coding").count(), 3);
+        .contains("still fails after 3 retries"));
+    assert_eq!(events.iter().filter(|e| *e == "Coding").count(), 4);
     assert!(!events.contains(&"Committed".to_owned()));
 }
 
@@ -241,7 +241,7 @@ fn a_failed_run_is_recorded_with_its_reason() {
     assert_eq!(record["outcome"], "failed");
     assert!(record["error"].as_str().unwrap().contains("still fails"));
     assert_eq!(record["tasks"][0]["passed"], false);
-    assert_eq!(record["usage"]["opencode"]["calls"], 3);
+    assert_eq!(record["usage"]["opencode"]["calls"], 4);
 }
 
 #[test]
@@ -326,6 +326,7 @@ fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
             review: agent("reviewer", Stage::Review),
             test: agent("tester", Stage::Test),
             publish: agent("publisher", Stage::Publish),
+            ..Agents::default()
         },
         repo: s.repo.clone(),
         data: data.clone(),
@@ -619,4 +620,58 @@ fn what_testing_finds_is_fixed_once_and_leftovers_are_dropped() {
     );
     assert_eq!(files, "hello.txt\n");
     assert!(!done.worktree.join("junk.txt").exists());
+}
+
+/// Passes only on its third run, so work has to go back twice.
+const SLOW_TESTER: &str = r#"
+prompt=$(cat)
+say() { printf '{"type":"result","is_error":false,"structured_output":%s}' "$1"; }
+case "$prompt" in
+  "Plan this"*) say '{"summary":"s","tasks":[{"title":"Add hello","instructions":"i","acceptance":[]}]}' ;;
+  "Review this"*) say '{"approved":true,"feedback":""}' ;;
+  "Try the app"*)
+    if [ "$(wc -l < hello.txt)" -ge 3 ]; then verdict=PASS; else verdict=FAIL; fi
+    printf '{"type":"result","is_error":false,"result":"RESULT: %s"}' $verdict ;;
+esac
+"#;
+
+#[test]
+fn testing_sends_work_back_until_it_passes() {
+    let s = setup();
+    let bin = s.dir.path();
+    let data = bin.join("data");
+    let memory = Memory::open(&data, &s.repo).unwrap();
+    let pipeline = Pipeline {
+        clis: Clis {
+            claude: Some(Claude {
+                binary: script(bin, "claude", SLOW_TESTER),
+                timeout: Duration::from_secs(20),
+            }),
+            opencode: Some(OpenCode {
+                binary: script(bin, "opencode", "cat >/dev/null; echo more >> hello.txt"),
+                timeout: Duration::from_secs(20),
+            }),
+            codex: None,
+        },
+        agents: Agents::default(),
+        repo: s.repo.clone(),
+        data: data.clone(),
+        memory: &memory,
+        setup_command: None,
+        test_command: None,
+        on_event: &|_| {},
+        usage: Default::default(),
+    };
+    let plan = pipeline.plan("say hello").unwrap();
+    let done = pipeline.execute("say hello", &plan).unwrap();
+    assert!(done.tried.unwrap().passed);
+    let log = git(&s.repo, &["log", "--format=%s", done.branch.as_str()]);
+    assert_eq!(log.matches("Fix what testing found").count(), 2);
+
+    // Asked to run the project, it does so in a copy that is gone afterwards.
+    git(&s.repo, &["merge", "-q", done.branch.as_str()]);
+    let worktrees = git(&s.repo, &["worktree", "list"]);
+    assert!(pipeline.check_app("run it").unwrap().passed);
+    assert_eq!(git(&s.repo, &["worktree", "list"]), worktrees);
+    assert!(!git(&s.repo, &["branch"]).contains("check-"));
 }

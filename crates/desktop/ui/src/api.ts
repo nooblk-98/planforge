@@ -11,6 +11,9 @@ export type Stage = {
   choices: Cli[];
   model: string | null;
   effort: string | null;
+  /** The user's own instructions, when they replaced the default ones. */
+  prompt: string | null;
+  defaultPrompt: string;
   skills: string[];
 };
 export type Task = { title: string; instructions: string; acceptance: string[] };
@@ -30,6 +33,8 @@ export type Usage = { calls: number; input_tokens: number; output_tokens: number
 
 export type PastRun = {
   goal: string;
+  /** What the user renamed it to. */
+  title?: string;
   branch: string;
   plan: Plan;
   outcome: string;
@@ -47,7 +52,7 @@ export type ProjectInfo = {
   changes: number;
 };
 
-export type Project = { path: string; test: string; setup: string; runs: PastRun[] };
+export type Project = { path: string; name?: string | null; test: string; setup: string; runs: PastRun[] };
 
 export type Result = {
   branch: string;
@@ -104,5 +109,13 @@ export const api = {
   status: (cli: Cli) => invoke<Status>("status", { cli }),
   checkUpdate: () => invoke<Update | null>("check_update"),
   updateNow: () => invoke<void>("update_now"),
+  renameProject: (path: string, name: string) => invoke<void>("rename_project", { path, name }),
+  renameRun: (path: string, branch: string, title: string) => invoke<void>("rename_run", { path, branch, title }),
+  deleteRun: (path: string, branch: string) => invoke<void>("delete_run", { path, branch }),
+  testProject: () => invoke<{ passed: boolean; report: string }>("test_project"),
+  push: () => invoke<void>("push_run"),
+  setPrompt: (stage: StageName, prompt: string | null) => invoke<Stage[]>("set_prompt", { stage, prompt }),
+  rounds: () => invoke<number>("rounds"),
+  setRounds: (rounds: number) => invoke<void>("set_rounds", { rounds }),
   version: () => invoke<string>("app_version"),
 };

@@ -21,7 +21,7 @@ import { api, type Cli, type Permission, type Project, type Stage, type Status }
 import { ModelPicker } from "./ModelPicker";
 import { TITLES } from "./steps";
 import { Button, cn } from "./ui";
-import { folderName } from "./util";
+import { folderName, projectName } from "./util";
 
 type Props = {
   project: Project;
@@ -259,7 +259,7 @@ export function Composer(props: Props) {
         <Menu.Root>
           <Menu.Trigger render={<Button variant="muted" size="sm" title={project.path} />}>
             <Folder />
-            <span className="max-w-48 truncate">{folderName(project.path)}</span>
+            <span className="max-w-48 truncate">{projectName(project)}</span>
             <ChevronDown className="size-3!" />
           </Menu.Trigger>
           <Menu.Portal>
@@ -268,7 +268,7 @@ export function Composer(props: Props) {
                 {props.projects.map((p) => (
                   <Menu.Item key={p.path} title={p.path} className={ITEM} onClick={() => props.onProject(p.path)}>
                     <Folder />
-                    <span className="flex-1 truncate">{folderName(p.path)}</span>
+                    <span className="flex-1 truncate">{projectName(p)}</span>
                     {p.path === project.path && <Check />}
                   </Menu.Item>
                 ))}
