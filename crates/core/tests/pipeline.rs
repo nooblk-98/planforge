@@ -48,6 +48,7 @@ case "$prompt" in
   "Plan this"*) say '{"summary":"s","tasks":[{"title":"Add hello","instructions":"write hello.txt","acceptance":["says hello"]}]}' ;;
   "Review this"*) say '{"approved":true,"feedback":""}' ;;
   "From this run"*) say '{"lessons":["Always end with a newline."]}' ;;
+  "Try the app"*) printf '{"type":"result","is_error":false,"result":"ran it\\nRESULT: PASS"}' ;;
 esac
 "#;
 
@@ -149,6 +150,8 @@ fn failed_test_is_retried_then_reviewed_and_committed() {
             "Testing",
             "Reviewing",
             "Committed",
+            "Trying",
+            "Tried",
             "Learning"
         ]
     );
@@ -215,7 +218,7 @@ fn a_passed_run_records_usage_and_results() {
     // Plan, review and lessons.
     assert_eq!(
         record["usage"]["claude"],
-        json!({"calls":3,"input_tokens":30,"output_tokens":15,"cache_read_tokens":9,
+        json!({"calls":4,"input_tokens":30,"output_tokens":15,"cache_read_tokens":9,
             "cache_write_tokens":6,"cost_usd":1.5})
     );
     assert_eq!(
@@ -321,6 +324,7 @@ fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
             plan: agent("planner", Stage::Plan),
             work: agent("a/coder", Stage::Work),
             review: agent("reviewer", Stage::Review),
+            test: agent("tester", Stage::Test),
             publish: agent("publisher", Stage::Publish),
         },
         repo: s.repo.clone(),
@@ -352,7 +356,7 @@ fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
     // Only the work stage has a skill.
     assert!(!calls.contains("--plugin-dir"));
     assert_eq!(record(&s)["skills"]["work"], json!(["tdd"]));
-    assert_eq!(record(&s)["usage"]["claude"]["calls"], 3);
+    assert_eq!(record(&s)["usage"]["claude"]["calls"], 4);
 
     // Pushes the run's branch and nothing else.
     let origin = bin.join("origin.git");
@@ -377,6 +381,7 @@ say() { printf '{"type":"item.completed","item":{"type":"agent_message","text":"
 case "$prompt" in
   "Plan this"*) say '{\"summary\":\"s\",\"tasks\":[{\"title\":\"Add hello\",\"instructions\":\"i\",\"acceptance\":[]}]}' ;;
   "Review this"*) say '{\"approved\":true,\"feedback\":\"\"}' ;;
+  "Try the app"*) say 'RESULT: PASS' ;;
   *) echo hello > hello.txt; say done ;;
 esac
 "#;
@@ -430,14 +435,14 @@ fn codex_can_run_every_stage() {
 
     let calls = fs::read_to_string(bin.join("log")).unwrap();
     assert_eq!(calls.matches("--sandbox read-only").count(), 2);
-    assert_eq!(calls.matches("--sandbox workspace-write").count(), 1);
+    assert_eq!(calls.matches("--sandbox workspace-write").count(), 2);
     assert_eq!(calls.matches(r#"model_reasoning_effort="high""#).count(), 1);
     assert!(calls.contains("skills/tdd/SKILL.md"));
     let record = record(&s);
     assert_eq!(record["clis"]["work"], "codex");
     assert_eq!(
         record["usage"]["codex"],
-        json!({"calls":3,"input_tokens":18,"output_tokens":9,"cache_read_tokens":12,
+        json!({"calls":4,"input_tokens":24,"output_tokens":12,"cache_read_tokens":16,
             "cache_write_tokens":0,"cost_usd":0.0})
     );
 }
@@ -552,4 +557,66 @@ fn a_task_the_user_turns_down_is_not_committed() {
     assert!(seen.borrow().contains("hello.txt"));
     let branch = record(&s)["branch"].as_str().unwrap().to_owned();
     assert_eq!(git(&s.repo, &["rev-list", "--count", &branch]).trim(), "1");
+}
+
+/// Says the app is broken until the coder has been sent the report. It also leaves a
+/// file behind, which must not end up in the project.
+const TESTER: &str = r#"
+prompt=$(cat)
+say() { printf '{"type":"result","is_error":false,"structured_output":%s}' "$1"; }
+case "$prompt" in
+  "Plan this"*) say '{"summary":"s","tasks":[{"title":"Add hello","instructions":"i","acceptance":[]}]}' ;;
+  "Review this"*) say '{"approved":true,"feedback":""}' ;;
+  "Try the app"*)
+    echo junk > junk.txt
+    if grep -q fixed hello.txt; then verdict=PASS; else verdict=FAIL; fi
+    printf '{"type":"result","is_error":false,"result":"no greeting\\n**RESULT: %s**"}' $verdict ;;
+esac
+"#;
+
+const FIXER: &str = r#"
+case "$(cat)" in
+  *"Fix what testing found"*) echo "hello fixed" > hello.txt ;;
+  *) echo hello > hello.txt ;;
+esac
+"#;
+
+#[test]
+fn what_testing_finds_is_fixed_once_and_leftovers_are_dropped() {
+    let s = setup();
+    let bin = s.dir.path();
+    let data = bin.join("data");
+    let memory = Memory::open(&data, &s.repo).unwrap();
+    let pipeline = Pipeline {
+        clis: Clis {
+            claude: Some(Claude {
+                binary: script(bin, "claude", TESTER),
+                timeout: Duration::from_secs(20),
+            }),
+            opencode: Some(OpenCode {
+                binary: script(bin, "opencode", FIXER),
+                timeout: Duration::from_secs(20),
+            }),
+            codex: None,
+        },
+        agents: Agents::default(),
+        repo: s.repo.clone(),
+        data,
+        memory: &memory,
+        setup_command: None,
+        test_command: None,
+        on_event: &|_| {},
+        usage: Default::default(),
+    };
+    let plan = pipeline.plan("say hello").unwrap();
+    let done = pipeline.execute("say hello", &plan).unwrap();
+    let tried = done.tried.unwrap();
+    assert!(tried.passed, "{}", tried.report);
+    assert_eq!(tried.report, "no greeting");
+    let files = git(
+        &s.repo,
+        &["ls-tree", "-r", "--name-only", done.branch.as_str()],
+    );
+    assert_eq!(files, "hello.txt\n");
+    assert!(!done.worktree.join("junk.txt").exists());
 }

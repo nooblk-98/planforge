@@ -91,6 +91,13 @@ pub enum Event {
         task: usize,
         feedback: String,
     },
+    /// The built app is being run to see that it works.
+    Trying {
+        attempt: u32,
+    },
+    Tried {
+        passed: bool,
+    },
     Committed {
         task: usize,
     },
@@ -106,7 +113,16 @@ pub enum Event {
     },
 }
 
+/// What running the built app showed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Tried {
+    pub passed: bool,
+    pub report: String,
+}
+
 pub struct Finished {
+    /// `None` for a small change, which is not run.
+    pub tried: Option<Tried>,
     pub branch: String,
     pub worktree: PathBuf,
     /// The branch the run started from, unless HEAD was detached.
@@ -220,24 +236,28 @@ impl Pipeline<'_> {
                 "plan": self.agents.plan.cli,
                 "work": self.agents.work.cli,
                 "review": self.agents.review.cli,
+                "test": self.agents.test.cli,
                 "publish": self.agents.publish.cli,
             },
             "models": {
                 "plan": self.agents.plan.model,
                 "work": self.agents.work.model,
                 "review": self.agents.review.model,
+                "test": self.agents.test.model,
                 "publish": self.agents.publish.model,
             },
             "efforts": {
                 "plan": self.agents.plan.effort,
                 "work": self.agents.work.effort,
                 "review": self.agents.review.effort,
+                "test": self.agents.test.effort,
                 "publish": self.agents.publish.effort,
             },
             "skills": {
                 "plan": skill_names(&self.agents.plan),
                 "work": skill_names(&self.agents.work),
                 "review": skill_names(&self.agents.review),
+                "test": skill_names(&self.agents.test),
                 "publish": skill_names(&self.agents.publish),
             },
             "setup_command": self.setup_command,
@@ -249,6 +269,12 @@ impl Pipeline<'_> {
         let started = Instant::now();
         let mut tasks = Vec::new();
         let result = self.run_tasks(plan, &worktree, &mut tasks, approve);
+        // A small change is not worth another agent run.
+        let tried = match &result {
+            Ok(()) if !plan.direct => Some(self.try_app(goal, plan, &worktree, approve)),
+            _ => None,
+        };
+        record["app_test"] = json!(tried);
         // The code is already committed, so a failure here must not fail the run.
         let lessons = match &result {
             Ok(()) => self.lessons(&worktree, &tasks).unwrap_or_else(|error| {
@@ -269,6 +295,7 @@ impl Pipeline<'_> {
         result?;
 
         Ok(Finished {
+            tried,
             branch,
             worktree,
             base_branch,
@@ -300,6 +327,95 @@ impl Pipeline<'_> {
         record["usage"] = json!(self.usage.get());
         save(&finished.record, &record)?;
         draft
+    }
+
+    /// Runs what was built, and has the coder fix it once if it does not work. The
+    /// outcome is reported, never a reason to lose the committed work.
+    fn try_app(
+        &self,
+        goal: &str,
+        plan: &Plan,
+        dir: &Path,
+        approve: &dyn Fn(Approval) -> bool,
+    ) -> Tried {
+        let mut tried = self.try_once(goal, plan, dir, 1);
+        if !tried.passed && !process::stopped() {
+            match self.fix(goal, plan, dir, &tried.report, approve) {
+                Ok(true) => tried = self.try_once(goal, plan, dir, 2),
+                Ok(false) => {}
+                Err(error) => (self.on_event)(Event::Warning {
+                    message: format!("could not fix what testing found: {error:#}"),
+                }),
+            }
+        }
+        (self.on_event)(Event::Tried {
+            passed: tried.passed,
+        });
+        tried
+    }
+
+    fn try_once(&self, goal: &str, plan: &Plan, dir: &Path, attempt: u32) -> Tried {
+        (self.on_event)(Event::Trying { attempt });
+        let built: String = plan.tasks.iter().map(describe).collect();
+        let prompt = format!(
+            "Try the app in the current directory, which was just changed, the way its user would. Run it for \
+             real: start it, open the page or call it, and run the tests the project has. A temporary script \
+             is fine; everything you write is thrown away. Do not fix anything, do not commit, install \
+             nothing outside this directory, and stop every process you start.\n\
+             Reply with a short report of what you ran and saw, and what is broken. The last line must be \
+             exactly `RESULT: PASS` or `RESULT: FAIL`.\n\n# Goal\n{goal}\n\n# What was built\n{built}"
+        );
+        let reply = git::head(dir).and_then(|head| {
+            let reply = self.code(dir, Stage::Test, &self.agents.test, prompt);
+            git::discard(dir, &head)?;
+            reply
+        });
+        match reply {
+            Ok(reply) => verdict(&reply),
+            Err(error) => Tried {
+                passed: false,
+                report: format!("The test could not run: {error:#}"),
+            },
+        }
+    }
+
+    /// One round of fixes for what testing found. `false` when nothing was changed.
+    fn fix(
+        &self,
+        goal: &str,
+        plan: &Plan,
+        dir: &Path,
+        report: &str,
+        approve: &dyn Fn(Approval) -> bool,
+    ) -> Result<bool> {
+        let task = Task {
+            title: "Fix what testing found".into(),
+            instructions: format!(
+                "The app was run after these changes and does not work. Fix it.\n\n# Goal\n{goal}\n\n\
+                 # Test report\n{report}"
+            ),
+            acceptance: Vec::new(),
+        };
+        let before = git::head(dir)?;
+        let prompt = self.coding_prompt(&task, "")?;
+        self.code(dir, Stage::Work, &self.agents.work, prompt)?;
+        // The same checks as any task: tests, then review.
+        if let Some(rejection) = self.check(plan.tasks.len(), &task, dir, false)? {
+            git::discard(dir, &before)?;
+            bail!("{rejection}");
+        }
+        let diff = git::staged_diff(dir)?;
+        let approval = Approval {
+            number: plan.tasks.len(),
+            task: &task,
+            diff: &diff,
+        };
+        if !approve(approval) {
+            git::discard(dir, &before)?;
+            return Ok(false);
+        }
+        git::commit(dir, &task.title)?;
+        Ok(true)
     }
 
     fn run_tasks(
@@ -370,7 +486,8 @@ impl Pipeline<'_> {
             } else {
                 &self.agents.work
             };
-            self.code(dir, agent, self.coding_prompt(task, &feedback)?)?;
+            let prompt = self.coding_prompt(task, &feedback)?;
+            self.code(dir, Stage::Work, agent, prompt)?;
 
             feedback = match self.check(number, task, dir, direct)? {
                 None => {
@@ -448,15 +565,11 @@ impl Pipeline<'_> {
         answer
     }
 
-    fn code(&self, dir: &Path, agent: &Agent, prompt: String) -> Result<String> {
+    /// Runs an agent that may run commands and change files in `dir`.
+    fn code(&self, dir: &Path, stage: Stage, agent: &Agent, prompt: String) -> Result<String> {
         let prompt = with_skills(prompt, agent);
         let mut totals = self.usage.get();
-        let say = |text| {
-            (self.on_event)(Event::Activity {
-                stage: Stage::Work,
-                text,
-            })
-        };
+        let say = |text| (self.on_event)(Event::Activity { stage, text });
         let answer = match agent.cli {
             Cli::OpenCode => {
                 let opencode = self.clis.opencode.as_ref().context(MISSING)?;
@@ -623,6 +736,23 @@ fn run_command(command: &str, dir: &Path) -> Result<process::Output> {
 
 fn command_log(out: &process::Output, max_chars: usize) -> String {
     process::tail(&format!("{}\n{}", out.stdout, out.stderr), max_chars)
+}
+
+/// The tester's last line says whether the app works. Without one, nothing was shown.
+fn verdict(reply: &str) -> Tried {
+    let mut passed = false;
+    let mut report = Vec::new();
+    for line in reply.trim().lines() {
+        match line.trim().trim_matches(['*', '`']) {
+            "RESULT: PASS" => passed = true,
+            "RESULT: FAIL" => passed = false,
+            _ => report.push(line),
+        }
+    }
+    Tried {
+        passed,
+        report: process::tail(report.join("\n").trim(), 4000),
+    }
 }
 
 fn save(path: &Path, record: &Value) -> Result<()> {

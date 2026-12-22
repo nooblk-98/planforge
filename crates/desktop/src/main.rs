@@ -263,6 +263,7 @@ async fn execute(
             "branch": done.branch,
             "worktree": done.worktree,
             "lessons": done.lessons,
+            "tried": done.tried,
             "diff": done.diff()?,
             "canPublish": git::has_origin(&run.project.path)?,
             "usage": run.usage,

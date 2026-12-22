@@ -1,4 +1,4 @@
-//! The four stages of a run. Each has its own model and its own skills.
+//! The five stages of a run. Each has its own model and its own skills.
 use crate::skills::{self, SkillSet};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -12,17 +12,25 @@ pub enum Stage {
     Plan,
     Work,
     Review,
+    Test,
     Publish,
 }
 
 impl Stage {
-    pub const ALL: [Stage; 4] = [Stage::Plan, Stage::Work, Stage::Review, Stage::Publish];
+    pub const ALL: [Stage; 5] = [
+        Stage::Plan,
+        Stage::Work,
+        Stage::Review,
+        Stage::Test,
+        Stage::Publish,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Stage::Plan => "plan",
             Stage::Work => "work",
             Stage::Review => "review",
+            Stage::Test => "test",
             Stage::Publish => "publish",
         }
     }
@@ -97,6 +105,7 @@ pub struct Agents {
     pub plan: Agent,
     pub work: Agent,
     pub review: Agent,
+    pub test: Agent,
     pub publish: Agent,
 }
 
@@ -106,14 +115,21 @@ impl Default for Agents {
             plan: Agent::new(Stage::Plan),
             work: Agent::new(Stage::Work),
             review: Agent::new(Stage::Review),
+            test: Agent::new(Stage::Test),
             publish: Agent::new(Stage::Publish),
         }
     }
 }
 
 impl Agents {
-    pub fn each(&self) -> [&Agent; 4] {
-        [&self.plan, &self.work, &self.review, &self.publish]
+    pub fn each(&self) -> [&Agent; 5] {
+        [
+            &self.plan,
+            &self.work,
+            &self.review,
+            &self.test,
+            &self.publish,
+        ]
     }
 
     /// Each stage with its saved model and every skill installed for it.
@@ -131,6 +147,7 @@ impl Agents {
             plan: agent(Stage::Plan)?,
             work: agent(Stage::Work)?,
             review: agent(Stage::Review)?,
+            test: agent(Stage::Test)?,
             publish: agent(Stage::Publish)?,
         })
     }

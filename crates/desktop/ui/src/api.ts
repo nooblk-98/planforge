@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type StageName = "plan" | "work" | "review" | "publish";
+export type StageName = "plan" | "work" | "review" | "test" | "publish";
 
 export type Cli = "claude" | "opencode" | "codex";
 export const CLI_NAMES: Record<Cli, string> = { claude: "Claude", opencode: "OpenCode", codex: "Codex" };
@@ -53,6 +53,8 @@ export type Result = {
   branch: string;
   worktree: string;
   lessons: string[];
+  /** What running the built app showed. Missing for a small change. */
+  tried?: { passed: boolean; report: string } | null;
   diff: string;
   canPublish: boolean;
   usage: { claude: Usage; opencode: Usage; codex: Usage };

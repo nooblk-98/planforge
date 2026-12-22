@@ -45,6 +45,9 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - Each stage has an optional effort, from the levels its CLI lists for the model (`--effort`,
   `model_reasoning_effort`, `--variant`). Permission levels: manual, auto (default), uninterrupted. Push always asks.
 
+- Test stage between review and publish (owner, 2026-12-22): the agent runs the app in the worktree and ends with
+  `RESULT: PASS` or `FAIL`; one fix round; skipped for `direct` changes; never fails the run.
+
 ## Facts worth keeping
 - `claude -p` and the Agent SDK draw on the plan's normal limits when signed in with a plan. Anthropic announced and then
   paused a change to this in June 2026, so check again before a release:

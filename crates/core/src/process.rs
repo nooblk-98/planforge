@@ -48,21 +48,23 @@ pub fn watch(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     own_group(&mut cmd);
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("could not start {name}"))?;
+    let mut child = spawn(&mut cmd).with_context(|| format!("could not start {name}"))?;
 
     let mut input = child.stdin.take().expect("piped stdin");
     let text = stdin.to_owned();
     // The child may exit without reading everything, so a write error is not a failure.
     thread::spawn(move || drop(input.write_all(text.as_bytes())));
-    let (lines, incoming) = mpsc::channel();
-    let out = line_reader(child.stdout.take().expect("piped stdout"), lines);
-    let err = reader(child.stderr.take().expect("piped stderr"));
+    let incoming = reader(child.stdout.take().expect("piped stdout"));
+    let errors = reader(child.stderr.take().expect("piped stderr"));
+    let (mut stdout, mut stderr) = (String::new(), String::new());
+    let mut take = |line: String| {
+        stdout += &line;
+        on_line(line.trim_end());
+    };
 
     let started = Instant::now();
     let status = loop {
-        incoming.try_iter().for_each(|line| on_line(&line));
+        incoming.try_iter().for_each(&mut take);
         if let Some(status) = child.try_wait()? {
             break status;
         }
@@ -79,42 +81,67 @@ pub fn watch(
         }
         thread::sleep(Duration::from_millis(50));
     };
-    let stdout = out.join().unwrap_or_default();
-    incoming.try_iter().for_each(|line| on_line(&line));
+    // A server the program left running holds these pipes open, so the wait for the
+    // rest of the output is limited.
+    let until = Instant::now() + Duration::from_secs(3);
+    let left = || until.saturating_duration_since(Instant::now());
+    while let Ok(line) = incoming.recv_timeout(left()) {
+        take(line);
+    }
+    while let Ok(line) = errors.recv_timeout(left()) {
+        stderr += &line;
+    }
+    stop_leftovers(child.id());
     Ok(Output {
         success: status.success(),
         stdout,
-        stderr: err.join().unwrap_or_default(),
+        stderr,
     })
 }
 
-fn reader(mut from: impl Read + Send + 'static) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = from.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
-    })
+/// A program that was only just written, such as a CLI in the middle of updating itself,
+/// is busy for a moment, so starting it is tried a few times.
+fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
+    for _ in 0..20 {
+        match cmd.spawn() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                thread::sleep(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+    cmd.spawn()
 }
 
-fn line_reader(
-    from: impl Read + Send + 'static,
-    lines: mpsc::Sender<String>,
-) -> thread::JoinHandle<String> {
+/// Hands over the output line by line until the pipe closes.
+fn reader(from: impl Read + Send + 'static) -> mpsc::Receiver<String> {
+    let (lines, incoming) = mpsc::channel();
     thread::spawn(move || {
         let mut from = BufReader::new(from);
-        let mut all = String::new();
         let mut bytes = Vec::new();
         while from
             .read_until(b'\n', &mut bytes)
             .is_ok_and(|read| read > 0)
         {
-            let line = String::from_utf8_lossy(&bytes);
-            all += &line;
-            let _ = lines.send(line.trim_end().to_owned());
+            if lines
+                .send(String::from_utf8_lossy(&bytes).into_owned())
+                .is_err()
+            {
+                break;
+            }
             bytes.clear();
         }
-        all
-    })
+    });
+    incoming
+}
+
+/// Ends what is still running in a finished program's group. Windows has no group to
+/// name once the parent is gone, so there such a server stays until the user ends it.
+fn stop_leftovers(_group: u32) {
+    #[cfg(unix)]
+    let _ = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{_group}")])
+        .output();
 }
 
 #[cfg(windows)]

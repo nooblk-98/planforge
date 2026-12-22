@@ -52,6 +52,9 @@ enum Cmd {
         /// Model for this run's review
         #[arg(long)]
         reviewer: Option<String>,
+        /// Model that runs what was built
+        #[arg(long)]
+        tester: Option<String>,
         /// Model that writes this run's pull request
         #[arg(long)]
         publisher: Option<String>,
@@ -132,6 +135,7 @@ enum StageName {
     Plan,
     Work,
     Review,
+    Test,
     Publish,
 }
 
@@ -141,17 +145,19 @@ impl From<StageName> for Stage {
             StageName::Plan => Stage::Plan,
             StageName::Work => Stage::Work,
             StageName::Review => Stage::Review,
+            StageName::Test => Stage::Test,
             StageName::Publish => Stage::Publish,
         }
     }
 }
 
-/// One stage, or all four.
+/// One stage, or all of them.
 #[derive(Clone, Copy, ValueEnum)]
 enum Target {
     Plan,
     Work,
     Review,
+    Test,
     Publish,
     All,
 }
@@ -162,6 +168,7 @@ impl Target {
             Target::Plan => vec![Stage::Plan],
             Target::Work => vec![Stage::Work],
             Target::Review => vec![Stage::Review],
+            Target::Test => vec![Stage::Test],
             Target::Publish => vec![Stage::Publish],
             Target::All => Stage::ALL.to_vec(),
         }
@@ -206,6 +213,7 @@ fn main() -> Result<()> {
             planner,
             coder,
             reviewer,
+            tester,
             publisher,
             mode,
             timeout,
@@ -232,6 +240,7 @@ fn main() -> Result<()> {
                 (&mut agents.plan, planner),
                 (&mut agents.work, coder),
                 (&mut agents.review, reviewer),
+                (&mut agents.test, tester),
                 (&mut agents.publish, publisher),
             ] {
                 if chosen.is_some() {
@@ -241,9 +250,7 @@ fn main() -> Result<()> {
                 }
             }
             let clis = Clis::connect(&agents, timeout)?;
-            let board = Board::new(
-                [&agents.plan, &agents.work, &agents.review, &agents.publish].map(label),
-            );
+            let board = Board::new(agents.each().map(label));
             let on_event = |event| board.event(event);
             let pipeline = Pipeline {
                 clis,
@@ -301,6 +308,14 @@ fn main() -> Result<()> {
                 if let Err(error) = offer_publish(&pipeline, &board, &goal, &done) {
                     board.stop(false);
                     println!("Not published: {error:#}");
+                }
+                if let Some(tried) = &done.tried {
+                    let verdict = if tried.passed {
+                        "The app was run and works."
+                    } else {
+                        "The app was run and did NOT pass."
+                    };
+                    println!("\n{verdict}\n{}", tried.report);
                 }
                 println!("\nDone. Review the files in {}", done.worktree.display());
                 if confirm("Apply the changes to your folder?")? {

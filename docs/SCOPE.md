@@ -34,6 +34,7 @@ First, the owner's own use. Publishing comes later and depends on the rules in `
     goal -> Claude plans -> user approves
          -> for each task: OpenCode codes -> tests -> Claude reviews -> commit
                                 ^______ feedback, at most 2 retries ____|
+         -> Claude runs the app, one round of fixes if it fails
          -> Claude suggests lessons -> user approves -> project memory
          -> user says yes -> Claude writes the pull request -> user approves -> push
 
