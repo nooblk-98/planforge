@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_RETRIES: u32 = 2;
 const MISSING: &str = "the CLI for this stage is not set up";
+const NOTHING_CHANGED: &str = "No files were changed.";
 const MAX_DIFF_CHARS: usize = 150_000;
 /// For each run of the user's setup or test command.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(900);
@@ -630,7 +631,7 @@ impl Pipeline<'_> {
         direct: bool,
     ) -> Result<Option<String>> {
         if git::staged_diff(dir)?.trim().is_empty() {
-            return Ok(Some("No files were changed.".into()));
+            return Ok(Some(NOTHING_CHANGED.into()));
         }
         if let Some(test) = &self.test_command {
             (self.on_event)(Event::Testing { task: number });
@@ -696,13 +697,18 @@ impl Pipeline<'_> {
 
     fn lessons(&self, dir: &Path, tasks: &[TaskResult]) -> Result<Vec<String>> {
         // With no rejection there is nothing to learn, so skip the Claude call.
-        if tasks.iter().all(|task| task.rejections.is_empty()) {
+        // PlanForge's own checks say nothing about the project.
+        let said = |feedback: &&String| !feedback.starts_with(NOTHING_CHANGED);
+        if !tasks
+            .iter()
+            .any(|task| task.rejections.iter().any(|r| said(&r)))
+        {
             return Ok(Vec::new());
         }
         (self.on_event)(Event::Learning);
         let mut history = String::new();
         for task in tasks {
-            for (i, feedback) in task.rejections.iter().enumerate() {
+            for (i, feedback) in task.rejections.iter().filter(said).enumerate() {
                 history += &format!("- {}: attempt {} rejected: {feedback}\n", task.title, i + 1);
             }
             history += &format!("- {}: passed on attempt {}\n", task.title, task.attempts);

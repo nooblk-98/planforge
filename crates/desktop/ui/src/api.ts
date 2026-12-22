@@ -74,7 +74,9 @@ export const api = {
   plan: (path: string, goal: string, test: string, setup: string, history: Turn[], files: string[], followUp: boolean) =>
     invoke<Plan>("plan", { path, goal, test, setup, history, files, followUp }),
   projectInfo: (path: string) => invoke<ProjectInfo>("project_info", { path }),
-  applyRun: (path: string, branch: string) => invoke<void>("apply_run", { path, branch }),
+  /** Returns the files that clash, or none when the changes were applied. */
+  applyRun: (path: string, branch: string, keep?: "mine" | "runs") =>
+    invoke<string[]>("apply_run", { path, branch, keep }),
   commitFolder: (path: string, message: string) => invoke<void>("commit_folder", { path, message }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   execute: () => invoke<Result>("execute"),

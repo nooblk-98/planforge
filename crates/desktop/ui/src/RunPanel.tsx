@@ -91,13 +91,12 @@ export function RunPanel({ steps, stages, busy, branch, applied, info, files, ..
         </div>
       </div>
 
+      {/* A folder without git has nothing to commit to. */}
+      {!info?.plain && (
       <div className={cn(CARD, "p-3")}>
         <h3 className="m-0 mb-2 flex items-center gap-2 text-sm font-semibold">
           <GitCommitHorizontal className="size-4" /> Commit
         </h3>
-        {info?.plain ? (
-          <p className="my-0 text-xs text-muted-foreground">This folder has no git, so there is nothing to commit.</p>
-        ) : (
           <form
             className="flex flex-col gap-2"
             onSubmit={(e) => {
@@ -116,8 +115,8 @@ export function RunPanel({ steps, stages, busy, branch, applied, info, files, ..
               <GitCommitHorizontal /> Commit
             </Button>
           </form>
-        )}
       </div>
+      )}
     </aside>
   );
 }

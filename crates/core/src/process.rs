@@ -187,6 +187,14 @@ pub fn reveal(folder: &std::path::Path) -> Result<()> {
     let opener = "open";
     #[cfg(all(unix, not(target_os = "macos")))]
     let opener = "xdg-open";
+    // Explorer opens Documents instead when a path has forward slashes, which git's do.
+    #[cfg(windows)]
+    let folder = &std::path::PathBuf::from(
+        folder
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .replace('/', "\\"),
+    );
     Command::new(opener)
         .arg(folder)
         .spawn()

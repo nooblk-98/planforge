@@ -304,14 +304,27 @@ async fn publish_run(app: State<'_, App>, draft: Draft) -> Result<Value, String>
 
 /// The user pressed Apply: merges a run's changes into their folder.
 #[tauri::command]
-async fn apply_run(app: State<'_, App>, path: PathBuf, branch: String) -> Result<(), String> {
+async fn apply_run(
+    app: State<'_, App>,
+    path: PathBuf,
+    branch: String,
+    keep: Option<String>,
+) -> Result<Vec<String>, String> {
     with_run(&app, move |current| {
-        git::apply(&git::root(&path)?, &branch)?;
+        let keep = match keep.as_deref() {
+            Some("mine") => Some(git::Keep::Mine),
+            Some("runs") => Some(git::Keep::Runs),
+            _ => None,
+        };
+        // Files that clash come back, for the user to choose whose version wins.
+        if let git::Applied::Clash(files) = git::apply(&git::root(&path)?, &branch, keep)? {
+            return Ok(files);
+        }
         // The folder now has it, so the next message starts from the folder.
         if current.last.as_ref().is_some_and(|l| l.branch == branch) {
             current.last = None;
         }
-        Ok(())
+        Ok(Vec::new())
     })
     .await
 }

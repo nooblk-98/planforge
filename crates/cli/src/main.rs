@@ -319,8 +319,21 @@ fn main() -> Result<()> {
                 }
                 println!("\nDone. Review the files in {}", done.worktree.display());
                 if confirm("Apply the changes to your folder?")? {
-                    git::apply(&pipeline.repo, &done.branch)?;
-                    println!("Applied.");
+                    let mut applied = git::apply(&pipeline.repo, &done.branch, None)?;
+                    if let git::Applied::Clash(files) = &applied {
+                        println!("These differ in your folder: {}", files.join(", "));
+                        if confirm("Replace them with the run's version? (a copy is kept)")? {
+                            applied =
+                                git::apply(&pipeline.repo, &done.branch, Some(git::Keep::Runs))?;
+                        }
+                    }
+                    println!(
+                        "{}",
+                        match applied {
+                            git::Applied::Done => "Applied.",
+                            git::Applied::Clash(_) => "Not applied. Your folder is unchanged.",
+                        }
+                    );
                 } else if !git::is_plain(&pipeline.repo) {
                     println!("To keep the work: git merge {}", done.branch);
                 }
