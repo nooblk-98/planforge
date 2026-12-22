@@ -81,9 +81,9 @@ function File({ file, open, split, onToggle }: { file: FileDiff; open: boolean; 
   );
 }
 
-export function DiffPanel({ diff, onClose }: { diff: string; onClose: () => void }) {
+export function DiffPanel({ diff, first = 0, onClose }: { diff: string; first?: number; onClose: () => void }) {
   const files = useMemo(() => parseDiff(diff), [diff]);
-  const [open, setOpen] = useState<Set<number>>(() => new Set([0]));
+  const [open, setOpen] = useState<Set<number>>(() => new Set([first]));
   const [split, setSplit] = useState(() => localStorage.getItem("diff-split") === "1");
   const [width, setWidth] = useState(() => Number(localStorage.getItem("diff-width")) || 480);
   const sum = totals(files);

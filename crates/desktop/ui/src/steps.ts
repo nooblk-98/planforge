@@ -9,7 +9,8 @@ export type RunEvent =
   | { type: "warning"; message: string }
   | { type: "trying"; attempt: number }
   | { type: "tried"; passed: boolean }
-  | { type: "activity"; stage: StageName; text: string };
+  | { type: "activity"; stage: StageName; text: string }
+  | { type: "changes"; diff: string };
 
 /** One line of the live feed under the message. */
 export type Line = { stage: StageName; text: string };
@@ -43,6 +44,7 @@ export function settle(steps: Steps, ok: boolean, now = Date.now()): Steps {
 
 /** What an event adds to the live feed, if anything. */
 export function feedLine(event: RunEvent, tasks: number): Line | null {
+  if (event.type === "changes") return null;
   if (event.type === "activity") return { stage: event.stage, text: event.text };
   const steps = apply(freshSteps(), event, tasks);
   if (event.type === "rejected") return { stage: "review", text: `Rejected: ${event.feedback}` };

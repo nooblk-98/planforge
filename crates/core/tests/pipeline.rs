@@ -98,7 +98,7 @@ fn run_with_setup(
     let events = RefCell::new(Vec::new());
     let on_event = |e: Event| {
         // What the agents are doing is tested where it is read, in `activity`.
-        if matches!(e, Event::Activity { .. }) {
+        if matches!(e, Event::Activity { .. } | Event::Changes { .. }) {
             return;
         }
         let name = format!("{e:?}");

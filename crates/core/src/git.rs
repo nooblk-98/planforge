@@ -29,13 +29,21 @@ pub fn is_plain(dir: &Path) -> bool {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    git_with(dir, None, args)
+}
+
+fn git_with(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String> {
     let mut cmd = Command::new("git");
     // A password prompt would wait unseen until the time limit.
     cmd.current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
         .args(args);
+    if let Some(index) = index {
+        cmd.env("GIT_INDEX_FILE", index);
+    }
     if let Some(shadow) = shadow_of(dir) {
         cmd.env("GIT_DIR", shadow);
         // A new worktree has its own folder, so this one must not be passed on to it.
@@ -245,8 +253,8 @@ pub fn add_worktree(repo: &Path, path: &Path, branch: &str) -> Result<()> {
             &path.to_string_lossy(),
             "HEAD",
         ],
-    )
-    .map(drop)
+    )?;
+    git(path, &["update-ref", BASE, "HEAD"]).map(drop)
 }
 
 /// Everything changed since the last commit, new files included.
@@ -278,6 +286,21 @@ pub fn head(repo: &Path) -> Result<String> {
 pub fn current_branch(repo: &Path) -> Result<Option<String>> {
     let name = git(repo, &["branch", "--show-current"])?.trim().to_owned();
     Ok((!name.is_empty()).then_some(name))
+}
+
+/// Where a run started, kept as a ref that belongs to its worktree alone.
+const BASE: &str = "refs/worktree/planforge-base";
+
+/// Everything a run has changed so far, committed or not. It uses an index of its own,
+/// so an agent working in the worktree at the same time is not disturbed.
+pub fn live_diff(worktree: &Path) -> Result<String> {
+    let index = worktree.with_extension("index");
+    let run = |args: &[&str]| git_with(worktree, Some(&index), args);
+    let result = run(&["read-tree", "HEAD"])
+        .and_then(|_| run(&["-c", "core.safecrlf=false", "add", "-A"]))
+        .and_then(|_| run(&["diff", "--cached", "--no-ext-diff", "--no-color", BASE]));
+    let _ = fs::remove_file(&index);
+    result
 }
 
 /// Committed changes since `base`.

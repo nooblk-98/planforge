@@ -51,6 +51,9 @@ export function App() {
   const [feed, setFeed] = useState<Line[]>([]);
   const [applied, setApplied] = useState<string[]>([]);
   const [info, setInfo] = useState<ProjectInfo | null>(null);
+  /** What the run on screen has changed so far. */
+  const [changed, setChanged] = useState("");
+  const [viewing, setViewing] = useState(0);
   const [panel, setPanel] = useState(() => localStorage.getItem("panel") !== "hidden");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -79,9 +82,14 @@ export function App() {
   useEffect(() => {
     refresh().catch((e) => setError(String(e)));
     const stop = listen<RunEvent>("run-event", ({ payload }) => {
+      if (payload.type === "changes") return setChanged(payload.diff);
       setSteps((current) => apply(current, payload, tasks.current));
       const line = feedLine(payload, tasks.current);
-      if (line) setFeed((current) => addLine(current, line));
+      if (!line) return;
+      // A rejection belongs to whichever stage was busy: a failed check never reaches review.
+      setFeed((current) =>
+        addLine(current, payload.type === "rejected" ? { ...line, stage: current.at(-1)?.stage ?? line.stage } : line),
+      );
     });
     const stopApprovals = listen<Approval>("approval", ({ payload }) => setApproval(payload));
     api.permission().then(setPermission, () => {});
@@ -121,6 +129,7 @@ export function App() {
     tasks.current = 0;
     setSteps(freshSteps());
     setFeed([]);
+    setChanged("");
     const asked = { path: project.path, goal, history, files, pending };
     setSession(asked);
     setPast(null);
@@ -209,6 +218,16 @@ export function App() {
     if (session?.draft || session?.published || approval) end.current?.scrollIntoView({ block: "end" });
   }, [!!session?.draft, !!session?.published, approval]);
 
+  // Follows the work as it comes in, unless the user has scrolled up to read.
+  useEffect(() => {
+    const view = end.current?.closest(".overflow-y-auto");
+    if (view && view.scrollHeight - view.scrollTop - view.clientHeight < 240) end.current?.scrollIntoView({ block: "end" });
+  }, [feed, session?.result, session?.plan]);
+  // Approving a plan jumps to where the work shows.
+  useEffect(() => {
+    if (session?.approved) end.current?.scrollIntoView({ block: "end" });
+  }, [session?.approved]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const command = e.ctrlKey || e.metaKey;
@@ -227,7 +246,7 @@ export function App() {
   const project = projects.find((p) => p.path === selected) ?? null;
   // The run on screen belongs to one project; "New" shows an empty thread instead.
   const live = !past && !composing && session?.path === selected ? session : null;
-  const diff = approval?.diff ?? live?.result?.diff;
+  const diff = approval?.diff ?? live?.result?.diff ?? (live && changed ? changed : undefined);
   // What the Merge button would merge: the run on screen, or the last one of this chat.
   const branch = past ? (past.outcome === "passed" ? past.branch : undefined) : (live?.result?.branch ?? live?.pending);
   const files = useMemo(() => (diff ? parseDiff(diff) : []), [diff]);
@@ -406,7 +425,9 @@ export function App() {
         )}
       </main>
 
-      {page === "thread" && project && changes && diff && <DiffPanel diff={diff} onClose={() => setChanges(false)} />}
+      {page === "thread" && project && changes && diff && (
+        <DiffPanel key={viewing} diff={diff} first={viewing} onClose={() => setChanges(false)} />
+      )}
       {page === "thread" && project && panel && !(changes && diff) && (
         <RunPanel
           steps={live ? steps : null}
@@ -415,10 +436,13 @@ export function App() {
           branch={branch}
           applied={!!branch && applied.includes(branch)}
           info={info}
-          changedFiles={files.length}
+          files={files}
           onApply={applyBranch}
           onCommit={commit}
-          onChanges={() => setChanges(true)}
+          onChanges={(file) => {
+            setViewing(file);
+            setChanges(true);
+          }}
           onOpenFolder={openFolder}
         />
       )}
