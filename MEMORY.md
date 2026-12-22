@@ -55,6 +55,10 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 
 - "Run app" (owner, 2026-12-22, "like Claude desktop"): `run.rs` serves `index.html` or runs the `package.json`
   script, shown in an iframe preview. Planner action `run` starts it; `test` has an agent check it.
+- A conversation is one saved chat (`<memory>/chats/`); only New starts another (owner, 2026-12-22). Usage in the
+  right panel starts folded.
+- OpenCode Go usage reads the Go key from OpenCode's `auth.json`, only after the user turns it on. Not yet tried
+  with a real key; the endpoint address is taken from OpenCode's docs and T3 Code, so both are tried.
 
 ## Facts worth keeping
 - `claude -p` and the Agent SDK draw on the plan's normal limits when signed in with a plan. Anthropic announced and then

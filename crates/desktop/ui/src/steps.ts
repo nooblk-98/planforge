@@ -85,9 +85,12 @@ export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.n
       run("plan", "reading the code", "Reading the code and planning");
       break;
     case "setting_up":
+      finish("plan", "done");
       run("work", "setup command", "Running the setup command");
       break;
     case "coding": {
+      // With nothing to approve, planning is still marked as running here.
+      finish("plan", "done");
       if (next.review.state !== "waiting") next.review = { ...next.review, state: "waiting", detail: "" };
       const again = event.attempt > 1 ? `, attempt ${event.attempt}` : "";
       run("work", of(event.task) + again, `Coding ${of(event.task)}${again}`);

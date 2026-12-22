@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.15.0
+- OpenCode Go's session, week and month usage in the Usage panel. Press "Show Go plan limits" once: PlanForge then
+  reads your Go key from OpenCode's file and sends it only to opencode.ai. You can turn it off there too.
+- A new message stays in the open chat, and the sidebar lists chats, not single runs. Only New starts another.
+- Usage starts folded. Click it to open it.
+- While a run is going, the Result card says when its changes can be added.
+- The stage card is no longer squeezed, shows all five stages, marks one as running at a time and no longer cuts off the agent's name.
+- The Publish card is tidied, and offers to add a GitHub remote when there is none.
+
 ## 0.14.0
 - A finished run is added to the branch you have checked out, by itself. Undo in the right panel takes the last one
   back out. While it runs, the agent still works in a private copy, so your own edits are safe.

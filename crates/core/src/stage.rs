@@ -227,6 +227,9 @@ pub struct Settings {
     pub rounds: Option<u32>,
     #[serde(default)]
     pub prompts: BTreeMap<Stage, String>,
+    /// Whether the user let PlanForge ask OpenCode for their Go plan's usage.
+    #[serde(default)]
+    pub go_usage: bool,
     /// Sets of stage choices the user saved by name.
     #[serde(default)]
     pub presets: BTreeMap<String, Preset>,

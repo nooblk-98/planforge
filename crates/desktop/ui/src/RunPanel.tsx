@@ -35,7 +35,7 @@ export function RunPanel({ steps, stages, statuses, busy, branch, applied, info,
   const [message, setMessage] = useState("");
   const uncommitted = info && !info.plain ? info.changes : 0;
   return (
-    <aside className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l p-3">
+    <aside className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l p-3 *:shrink-0">
       {steps && <StepList steps={steps} stages={stages} />}
 
       {steps && (
@@ -86,7 +86,13 @@ export function RunPanel({ steps, stages, statuses, busy, branch, applied, info,
             <GitBranch className="size-3.5 shrink-0" /> {branch}
           </p>
         ) : (
-          <p className="my-1 text-xs text-muted-foreground">Nothing to apply yet.</p>
+          <p className="my-1 text-xs text-muted-foreground">
+            {!files.length
+              ? "Nothing to apply yet."
+              : busy
+                ? "You can add these changes when the run finishes."
+                : "This run did not finish, so its changes were not added to your folder."}
+          </p>
         )}
         <div className="mt-2 flex flex-col gap-2">
           <Button variant="primary" disabled={busy || !branch || applied} onClick={() => branch && on.onApply(branch)}>

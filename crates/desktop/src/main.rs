@@ -1,6 +1,8 @@
 //! The desktop app. It calls the same engine as the CLI and keeps no logic of its own.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod chats;
+mod go_usage;
 mod update;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -11,6 +13,7 @@ use planforge_core::{
     git,
     limits::{self, Limits},
     memory::{self, Memory},
+    opencode,
     pipeline::{Approval, Event, Finished, Pipeline, Plan},
     process,
     publish::{self, Draft, Published},
@@ -468,7 +471,8 @@ async fn projects() -> Result<Vec<Value>, String> {
             .map(|p| {
                 // A moved or deleted folder still shows, so it can be removed.
                 let runs = history(&p.path).unwrap_or_default();
-                Ok(json!({ "path": p.path, "name": p.name, "run": p.run, "test": p.test, "setup": p.setup, "runs": runs }))
+                let chats = chats::list(&p.path).unwrap_or_default();
+                Ok(json!({ "path": p.path, "name": p.name, "run": p.run, "test": p.test, "setup": p.setup, "runs": runs, "chats": chats }))
             })
             .collect()
     })
@@ -614,21 +618,55 @@ async fn rename_run(path: PathBuf, branch: String, title: String) -> Result<(), 
     .await
 }
 
-/// Forgets a past run and removes its copy of the files. Its branch stays, so work that
-/// was never applied is not lost.
+/// Removes a run's record and its copy of the files. Its branch stays, so work that was
+/// never applied is not lost.
+fn forget_run(current: &mut Current, path: &Path, branch: &str) -> Result<()> {
+    let (record, id) = run_record(path, branch)?;
+    let worktree = memory::data_dir().join("worktrees").join(id);
+    if worktree.is_dir() {
+        git::remove_worktree(&git::root(path)?, &worktree, None)?;
+    }
+    if record.is_file() {
+        fs::remove_file(record)?;
+    }
+    if current.last.as_ref().is_some_and(|l| l.branch == branch) {
+        current.last = None;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn delete_run(app: State<'_, App>, path: PathBuf, branch: String) -> Result<(), String> {
+    with_run(&app, move |current| forget_run(current, &path, &branch)).await
+}
+
+/// Keeps a conversation, so its next message continues it even after closing the app.
+#[tauri::command]
+async fn save_chat(path: PathBuf, chat: chats::Chat) -> Result<(), String> {
+    blocking(move || chats::save(&path, chat)).await
+}
+
+#[tauri::command]
+async fn rename_chat(path: PathBuf, id: String, title: String) -> Result<(), String> {
+    blocking(move || chats::rename(&path, &id, title.trim())).await
+}
+
+#[tauri::command]
+async fn delete_chat(app: State<'_, App>, path: PathBuf, id: String) -> Result<(), String> {
     with_run(&app, move |current| {
-        let (record, id) = run_record(&path, &branch)?;
-        let worktree = memory::data_dir().join("worktrees").join(id);
-        if worktree.is_dir() {
-            git::remove_worktree(&git::root(&path)?, &worktree, None)?;
-        }
-        fs::remove_file(record)?;
-        if current.last.as_ref().is_some_and(|l| l.branch == branch) {
-            current.last = None;
+        for branch in chats::delete(&path, &id)? {
+            forget_run(current, &path, &branch)?;
         }
         Ok(())
+    })
+    .await
+}
+
+/// The user typed the address of the repository to publish to.
+#[tauri::command]
+async fn add_remote(app: State<'_, App>, path: PathBuf, url: String) -> Result<(), String> {
+    with_run(&app, move |_| {
+        git::add_origin(&git::root(&path)?, url.trim())
     })
     .await
 }
@@ -886,7 +924,33 @@ async fn status(cli: Cli) -> Result<Status, String> {
 /// How much of one subscription is used, asked of its CLI.
 #[tauri::command]
 async fn limits(cli: Cli) -> Result<Limits, String> {
-    blocking(move || limits::read(cli)).await
+    blocking(move || {
+        let mut read = limits::read(cli)?;
+        if cli == Cli::OpenCode {
+            if Settings::load(&memory::data_dir())?.go_usage {
+                match go_usage::read() {
+                    Ok(windows) => read.windows = windows,
+                    Err(error) => read.problem = Some(format!("{error:#}")),
+                }
+            } else {
+                read.can_allow = opencode::go_key().is_some();
+            }
+        }
+        Ok(read)
+    })
+    .await
+}
+
+/// The user let PlanForge ask OpenCode for their plan's usage, or took that back.
+#[tauri::command]
+async fn set_go_usage(allowed: bool) -> Result<(), String> {
+    blocking(move || {
+        let data = memory::data_dir();
+        let mut settings = Settings::load(&data)?;
+        settings.go_usage = allowed;
+        settings.save(&data)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -932,6 +996,7 @@ fn main() {
             remember_lesson,
             forget_requirement,
             limits,
+            set_go_usage,
             projects,
             needs_setup,
             add_project,
@@ -956,6 +1021,10 @@ fn main() {
             rename_project,
             rename_run,
             delete_run,
+            save_chat,
+            rename_chat,
+            delete_chat,
+            add_remote,
             test_project,
             push_run,
             set_prompt,

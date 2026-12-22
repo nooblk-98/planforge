@@ -536,6 +536,19 @@ pub fn has_origin(repo: &Path) -> Result<bool> {
     Ok(git(repo, &["remote"])?.lines().any(|name| name == "origin"))
 }
 
+/// Sets where the user publishes to. Only web and SSH addresses: git can run a command
+/// for other kinds.
+pub fn add_origin(repo: &Path, url: &str) -> Result<()> {
+    let known = ["https://", "ssh://", "git@"];
+    if !known.iter().any(|start| url.starts_with(start)) || url.contains(char::is_whitespace) {
+        bail!("use an address such as https://github.com/you/project.git");
+    }
+    if is_plain(repo) {
+        bail!("this folder has no git repository of its own to publish");
+    }
+    git(repo, &["remote", "add", "origin", url]).map(drop)
+}
+
 /// Pushes one branch under the same name. Never forced.
 pub fn push(repo: &Path, branch: &str) -> Result<()> {
     let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");

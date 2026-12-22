@@ -63,31 +63,41 @@ export function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
         const agent = stages.find((s) => s.stage === name);
         const spent = step.spent + (step.state === "running" ? now - step.since : 0);
         const expanded = open === name;
+        const agentName = agent
+          ? [CLI_NAMES[agent.cli], agent.model ?? "default model", agent.effort].filter(Boolean).join(" · ")
+          : "";
         return (
           <div key={name} className={`step ${step.state}`}>
             <button
               type="button"
               onClick={() => setOpen(expanded ? null : name)}
-              className="flex h-9 w-full items-center gap-2.5 px-3 text-left hover:bg-accent"
+              className="flex w-full items-start gap-2.5 px-3 py-1.5 text-left hover:bg-accent"
             >
-              <span className="grid size-4 shrink-0 place-items-center">
+              <span className="mt-0.5 grid size-4 shrink-0 place-items-center">
                 {step.state === "running" && <Spinner className="text-warning" />}
                 {step.state === "done" && <Check className="size-4 text-success" />}
                 {step.state === "failed" && <X className="size-4 text-error" />}
                 {step.state === "waiting" && <Circle className="size-3 text-muted-foreground/40" />}
               </span>
-              <span className={cn("w-16 text-sm font-medium", step.state === "waiting" && "text-muted-foreground")}>
-                {TITLES[name]}
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline gap-2">
+                  <span className={cn("text-sm font-medium", step.state === "waiting" && "text-muted-foreground")}>
+                    {TITLES[name]}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                    {step.state === "done" ? "" : step.detail}
+                  </span>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {step.state === "waiting" ? "" : clock(spent)}
+                  </span>
+                </span>
+                <span className="block truncate text-xs text-muted-foreground" title={agentName}>
+                  {agentName}
+                </span>
               </span>
-              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                {agent && CLI_NAMES[agent.cli]} · {agent?.model ?? "default"}
-                {agent?.effort && ` · ${agent.effort}`}
-              </span>
-              <span className="text-xs text-muted-foreground">{step.state === "done" ? "" : step.detail}</span>
-              <span className="w-9 text-right text-xs text-muted-foreground tabular-nums">
-                {step.state === "waiting" ? "" : clock(spent)}
-              </span>
-              <ChevronDown className={cn("size-3 text-muted-foreground", !expanded && "-rotate-90", !step.log.length && "invisible")} />
+              <ChevronDown
+                className={cn("mt-1 size-3 shrink-0 text-muted-foreground", !expanded && "-rotate-90", !step.log.length && "invisible")}
+              />
             </button>
             {expanded && step.log.length > 0 && (
               <div className="ml-5 max-h-60 overflow-y-auto border-l py-1 pl-4">
@@ -272,6 +282,7 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
   const { plan, result } = session;
   const [saved, setSaved] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
+  if (!session.goal) return <History turns={session.history} />;
   if (plan && !plan.tasks.length) {
     const branch = session.pending;
     return (
@@ -440,13 +451,16 @@ type PublishProps = {
   applied: string[];
   /** The branch the folder is on, which is what gets pushed. */
   current: string | null;
+  /** A folder without git, which has nothing to publish. */
+  plain: boolean;
   onSession: (session: Session) => void;
   onAct: (work: () => Promise<void>) => Promise<void>;
 };
 
 /** Sends the work to GitHub. It lives in the right panel. */
-export function Publish({ session, result, busy, applied, current, onSession, onAct }: PublishProps) {
+export function Publish({ session, result, busy, applied, current, plain, onSession, onAct }: PublishProps) {
   const { draft, published } = session;
+  const [url, setUrl] = useState("");
   const ready = result.canPublish && applied.includes(result.branch) && !!current;
   return (
     <div className={cn(CARD, "p-3")}>
@@ -460,7 +474,7 @@ export function Publish({ session, result, busy, applied, current, onSession, on
           <CopyButton text={current} title="Copy branch name" />
         </p>
       )}
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-2 flex flex-col gap-2">
         <Button
           disabled={busy || !ready || session.pushed || !!published}
           onClick={() =>
@@ -484,11 +498,31 @@ export function Publish({ session, result, busy, applied, current, onSession, on
           <GitPullRequest /> Create pull request
         </Button>
       </div>
-      {!result.canPublish && (
-        <p className="mb-0 text-xs text-muted-foreground">
-          Push and pull request need a git remote called origin. This folder has none.
-        </p>
-      )}
+      {!result.canPublish &&
+        (plain ? (
+          <p className="mt-2 mb-0 text-xs leading-relaxed text-muted-foreground">
+            This folder has no git repository, so there is nothing to push.
+          </p>
+        ) : (
+          <form
+            className="mt-3 flex flex-col gap-2 border-t pt-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void onAct(async () => {
+                await api.addRemote(session.path, url);
+                onSession({ ...session, result: { ...result, canPublish: true } });
+              });
+            }}
+          >
+            <p className="m-0 text-xs leading-relaxed text-muted-foreground">
+              To push or open a pull request, add the address of your GitHub repository.
+            </p>
+            <Input value={url} placeholder="https://github.com/you/project.git" onChange={(e) => setUrl(e.target.value)} />
+            <Button type="submit" disabled={busy || !url.trim()}>
+              Add remote
+            </Button>
+          </form>
+        ))}
       {draft && (
         <div className="mt-2 flex flex-col gap-2">
           <Input
@@ -527,7 +561,7 @@ export function Publish({ session, result, busy, applied, current, onSession, on
       {published?.pushedOnly && (
         <p className="text-sm text-error">Pushed, but could not open the pull request: {published.pushedOnly}</p>
       )}
-      <p className="mt-3 mb-0 text-xs text-muted-foreground">
+      <p className="mt-3 mb-0 border-t pt-2 text-xs text-muted-foreground">
         {(["claude", "opencode", "codex"] as const)
           .filter((cli) => result.usage[cli].calls > 0)
           .map((cli) => `${CLI_NAMES[cli]} ${result.usage[cli].calls} calls`)

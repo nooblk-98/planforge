@@ -15,6 +15,10 @@ pub struct Limits {
     pub windows: Vec<Window>,
     /// What this PC spent, for a CLI that has no plan limits to report.
     pub spent: Vec<(String, String)>,
+    /// The plan can be read once the user allows it.
+    pub can_allow: bool,
+    /// Why the plan's limits are missing.
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -83,6 +87,7 @@ pub(crate) fn from_claude(line: &Value) -> Result<Limits> {
         plan: answer["subscription_type"].as_str().map(str::to_owned),
         windows,
         spent: Vec::new(),
+        ..Limits::default()
     })
 }
 
@@ -114,7 +119,37 @@ pub(crate) fn from_codex(line: &Value) -> Result<Limits> {
         plan: limits["planType"].as_str().map(str::to_owned),
         windows,
         spent: Vec::new(),
+        ..Limits::default()
     })
+}
+
+/// The answer of OpenCode's Go usage address.
+pub fn from_go(body: &Value) -> Result<Vec<Window>> {
+    let meters = match &body["usage"] {
+        Value::Null => body,
+        usage => usage,
+    };
+    let windows: Vec<Window> = [
+        ("rolling", "Session"),
+        ("weekly", "Week"),
+        ("monthly", "Month"),
+    ]
+    .into_iter()
+    .filter_map(|(key, label)| {
+        let meter = &meters[key];
+        // Milliseconds in some versions, text in others.
+        let resets_at = match meter["resetsAt"].as_f64() {
+            Some(at) if at > 1e11 => Value::from((at / 1000.0) as u64),
+            _ => meter["resetsAt"].clone(),
+        };
+        window(label, &meter["percent"], &resets_at)
+    })
+    .collect();
+    anyhow::ensure!(
+        !windows.is_empty(),
+        "OpenCode's usage answer has a form PlanForge does not know"
+    );
+    Ok(windows)
 }
 
 /// The figures from the table `opencode stats` prints.
@@ -169,6 +204,18 @@ mod tests {
         assert_eq!(limits.windows[0].label, "Session");
         assert_eq!(limits.windows[1].label, "Week");
         assert!(from_codex(&json!({"id":2,"error":{"message":"not signed in"}})).is_err());
+    }
+
+    #[test]
+    fn reads_the_opencode_go_meters() {
+        let body = json!({"usage":{"rolling":{"percent":4,"resetsAt":"2026-01-01T05:00:00Z"},
+            "weekly":{"percent":120,"resetsAt":1800000000000_u64},"monthly":{"percent":1}}});
+        let windows = from_go(&body).unwrap();
+        assert_eq!(windows[0].label, "Session");
+        assert_eq!(windows[1].used_percent, 100.0);
+        assert_eq!(windows[1].resets_at, json!(1_800_000_000_u64));
+        assert_eq!(windows.len(), 3);
+        assert!(from_go(&json!({"error": "no"})).is_err());
     }
 
     #[test]

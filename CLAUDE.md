@@ -16,6 +16,8 @@ Claude, OpenCode and Codex can each run any stage. All run as the user's install
 ## Rules
 - Never read, store or send Claude credentials, and never add a Claude login screen. Run the unmodified `claude` program.
 - Keep removing `ANTHROPIC_API_KEY` from Claude's environment, or runs bill the API instead of the subscription.
+- The one key PlanForge reads is OpenCode Go's, to show the plan's usage: only after the user presses the button,
+  only sent to opencode.ai, never stored or logged.
 - Only Claude, OpenCode and Codex are supported. Do not add a provider abstraction for others.
 - Keep removing `OPENAI_API_KEY` and `CODEX_API_KEY` from Codex's environment, for the same reason as Claude's.
 - Send prompts through stdin, never as arguments. Windows limits command lines.

@@ -156,7 +156,7 @@ export function Settings(props: Props) {
               </Row>
             );
           })}
-          <Row title="Signing in" detail="Each agent keeps its own sign-in. PlanForge never sees your password or keys." />
+          <Row title="Signing in" detail="Each agent keeps its own sign-in. PlanForge does not read your password or keys, except your OpenCode Go key if you turn on its usage." />
         </Group>
       )}
 

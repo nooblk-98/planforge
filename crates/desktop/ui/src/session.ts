@@ -3,6 +3,10 @@ import type { Draft, Plan, Result, Turn } from "./api";
 /** The run on screen, filled in as each step returns. */
 export type Session = {
   path: string;
+  /** Which conversation this is, and the runs it has had so far. */
+  chat: string;
+  branches: string[];
+  /** The newest message; empty when a saved chat was just opened. */
   goal: string;
   /** Earlier messages of this conversation and their answers. */
   history: Turn[];
