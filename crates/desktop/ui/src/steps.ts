@@ -44,7 +44,7 @@ export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.n
 
   switch (event.type) {
     case "planning":
-      run("plan", "reading the code", "Claude is reading the code and planning");
+      run("plan", "reading the code", "Reading the code and planning");
       break;
     case "setting_up":
       run("work", "setup command", "Running the setup command");
@@ -52,7 +52,7 @@ export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.n
     case "coding": {
       if (next.review.state !== "waiting") next.review = { ...next.review, state: "waiting", detail: "" };
       const again = event.attempt > 1 ? `, attempt ${event.attempt}` : "";
-      run("work", of(event.task) + again, `OpenCode is coding ${of(event.task)}${again}`);
+      run("work", of(event.task) + again, `Coding ${of(event.task)}${again}`);
       break;
     }
     case "testing":
@@ -60,7 +60,7 @@ export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.n
       break;
     case "reviewing":
       finish("work", "done");
-      run("review", of(event.task), `Claude is reviewing ${of(event.task)}`);
+      run("review", of(event.task), `Reviewing ${of(event.task)}`);
       break;
     case "rejected": {
       // A failed test never reaches review, so it counts against the work.
@@ -79,11 +79,11 @@ export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.n
       next.review = { ...next.review, log: [...next.review.log, `Committed ${of(event.task)}`] };
       break;
     case "learning":
-      run("review", "looking for lessons", "Claude is looking for lessons");
+      run("review", "looking for lessons", "Looking for lessons");
       break;
     case "describing":
       finish("review", "done");
-      run("publish", "writing the pull request", "Claude is writing the pull request");
+      run("publish", "writing the pull request", "Writing the pull request");
       break;
     case "warning":
       next.work = { ...next.work, log: [...next.work.log, `Warning: ${event.message}`] };

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type PastRun, type Project, type Stage } from "./api";
 import { RunView } from "./RunView";
 import { Settings } from "./Settings";
+import { UpdateNotice } from "./UpdateNotice";
 import { apply, freshSteps, settle, type RunEvent, type Steps } from "./steps";
 import type { Session } from "./session";
 
@@ -144,6 +145,7 @@ export function App() {
         <button className="nav bottom" onClick={() => setView("settings")}>
           <span>⚙</span> Agents and skills
         </button>
+        <UpdateNotice busy={busy} />
       </aside>
 
       <main>

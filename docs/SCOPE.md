@@ -18,12 +18,13 @@ First, the owner's own use. Publishing comes later and depends on the rules in `
 | Project memory | Separate Markdown memory for each project. Lessons are saved only after approval. | Built |
 | Stages | Plan, work, review and publish, each with its own model and skills, and a live view of progress. | Built |
 | Publishing | After a yes, push the run's branch and open a pull request. | Built |
+| Codex | The installed `codex` CLI and its login can run any stage. | Built |
 | Desktop app | Windows app with projects, plan approval, live progress and diffs, in the style of T3 Code. | Built |
 | SSH remotes | Add servers as SSH endpoints and run tasks there in a container. | Planned |
 | macOS and Linux | Ports after the Windows release. | Later |
 
 ## Out of scope
-- Providers other than Claude and OpenCode.
+- Agents other than Claude Code, OpenCode and Codex.
 - A new coding agent, model gateway or token resale.
 - A Claude login inside the app.
 - Merging for the user, or pushing without their yes.

@@ -27,25 +27,56 @@ impl Stage {
         }
     }
 
-    /// Which CLI runs this stage.
-    pub fn cli(self) -> &'static str {
+    /// The CLIs that can run this stage, the default first.
+    pub fn choices(self) -> [Cli; 2] {
         match self {
-            Stage::Work => "OpenCode",
-            _ => "Claude",
+            Stage::Work => [Cli::OpenCode, Cli::Codex],
+            _ => [Cli::Claude, Cli::Codex],
+        }
+    }
+}
+
+/// An agent program the user installed and signed in to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Cli {
+    Claude,
+    OpenCode,
+    Codex,
+}
+
+impl Cli {
+    pub fn name(self) -> &'static str {
+        match self {
+            Cli::Claude => "Claude",
+            Cli::OpenCode => "OpenCode",
+            Cli::Codex => "Codex",
         }
     }
 }
 
 /// How one stage's agent is started.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Agent {
+    pub cli: Cli,
     /// `None` uses the CLI's own default.
     pub model: Option<String>,
     pub skills: Option<SkillSet>,
 }
 
+impl Agent {
+    /// The stage's default CLI with its default model and no skills.
+    pub fn new(stage: Stage) -> Self {
+        Agent {
+            cli: stage.choices()[0],
+            model: None,
+            skills: None,
+        }
+    }
+}
+
 /// One agent for each stage.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Agents {
     pub plan: Agent,
     pub work: Agent,
@@ -53,12 +84,28 @@ pub struct Agents {
     pub publish: Agent,
 }
 
+impl Default for Agents {
+    fn default() -> Self {
+        Agents {
+            plan: Agent::new(Stage::Plan),
+            work: Agent::new(Stage::Work),
+            review: Agent::new(Stage::Review),
+            publish: Agent::new(Stage::Publish),
+        }
+    }
+}
+
 impl Agents {
+    pub fn each(&self) -> [&Agent; 4] {
+        [&self.plan, &self.work, &self.review, &self.publish]
+    }
+
     /// Each stage with its saved model and every skill installed for it.
     pub fn load(data: &Path) -> Result<Self> {
         let settings = Settings::load(data)?;
         let agent = |stage| -> Result<Agent> {
             Ok(Agent {
+                cli: settings.cli(stage),
                 model: settings.models.get(&stage).cloned(),
                 skills: skills::installed(data, stage)?,
             })
@@ -72,11 +119,13 @@ impl Agents {
     }
 }
 
-/// The models the user picked, kept in `settings.json` in the data folder.
+/// The CLIs and models the user picked, kept in `settings.json` in the data folder.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
     pub models: BTreeMap<Stage, String>,
+    #[serde(default)]
+    pub clis: BTreeMap<Stage, Cli>,
 }
 
 impl Settings {
@@ -89,6 +138,27 @@ impl Settings {
             .with_context(|| format!("{} is not valid", path.display()))
     }
 
+    pub fn cli(&self, stage: Stage) -> Cli {
+        self.clis
+            .get(&stage)
+            .copied()
+            .filter(|cli| stage.choices().contains(cli))
+            .unwrap_or(stage.choices()[0])
+    }
+
+    /// Chooses the CLI that runs a stage. Its model goes back to the default,
+    /// as each CLI names models differently.
+    pub fn set_cli(&mut self, stage: Stage, cli: Cli) -> Result<()> {
+        if !stage.choices().contains(&cli) {
+            bail!("{} cannot run the {} stage", cli.name(), stage.name());
+        }
+        if self.cli(stage) != cli {
+            self.models.remove(&stage);
+            self.clis.insert(stage, cli);
+        }
+        Ok(())
+    }
+
     /// Chooses a stage's model, or goes back to the CLI's default with `None`.
     pub fn set_model(&mut self, stage: Stage, model: Option<String>) -> Result<()> {
         match model.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()) {
@@ -96,8 +166,8 @@ impl Settings {
                 self.models.remove(&stage);
             }
             Some(model) => {
-                if stage == Stage::Work && !model.contains('/') {
-                    bail!("the work model is provider/model. `opencode models` lists them.");
+                if self.cli(stage) == Cli::OpenCode && !model.contains('/') {
+                    bail!("an OpenCode model is provider/model. `opencode models` lists them.");
                 }
                 self.models.insert(stage, model);
             }

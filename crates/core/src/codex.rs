@@ -1,0 +1,161 @@
+//! OpenAI's Codex CLI, using the login from `codex login`. It can run any stage.
+use crate::{process, usage::Usage};
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// A key in the environment would replace the signed-in plan and bill the API.
+const REMOVED_ENV: &[&str] = &[
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "CODEX_API_KEY",
+    "CODEX_ACCESS_TOKEN",
+];
+
+pub struct Codex {
+    pub binary: PathBuf,
+    pub timeout: Duration,
+}
+
+impl Codex {
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(&self.binary);
+        for name in REMOVED_ENV {
+            cmd.env_remove(name);
+        }
+        cmd
+    }
+
+    fn output(&self, args: &[&str]) -> Result<process::Output> {
+        let mut cmd = self.command();
+        cmd.args(args);
+        process::run(cmd, "", Duration::from_secs(60))
+    }
+
+    pub fn signed_in(&self) -> Result<bool> {
+        Ok(self.output(&["login", "status"])?.success)
+    }
+
+    pub fn version(&self) -> Result<String> {
+        Ok(self.output(&["--version"])?.stdout.trim().to_owned())
+    }
+
+    /// The model names Codex knows.
+    pub fn models(&self) -> Result<Vec<String>> {
+        let out = self.output(&["debug", "models"])?;
+        let catalog: Value =
+            serde_json::from_str(out.stdout.trim()).context("unexpected model list from Codex")?;
+        Ok(catalog["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["slug"].as_str().map(str::to_owned))
+            .collect())
+    }
+
+    /// Asks a question about `dir` in a read-only sandbox and returns JSON matching `schema`.
+    pub fn ask(
+        &self,
+        dir: &Path,
+        model: Option<&str>,
+        prompt: &str,
+        schema: &Value,
+        usage: &mut Usage,
+    ) -> Result<String> {
+        let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let file = std::env::temp_dir().join(format!("planforge-{}-{id}.json", std::process::id()));
+        fs::write(&file, strict(schema.clone()).to_string())?;
+        let mut cmd = self.command();
+        // The user's own MCP servers run outside the sandbox, so their config is left out.
+        cmd.args(["exec", "--sandbox", "read-only", "--ignore-user-config"])
+            .arg("--output-schema")
+            .arg(&file);
+        let answer = self.run(cmd, dir, model, prompt, usage);
+        let _ = fs::remove_file(&file);
+        answer
+    }
+
+    /// Lets Codex edit files in `dir`. Its sandbox blocks the network and writes to `.git`.
+    pub fn code(
+        &self,
+        dir: &Path,
+        model: Option<&str>,
+        prompt: &str,
+        usage: &mut Usage,
+    ) -> Result<String> {
+        let mut cmd = self.command();
+        cmd.args(["exec", "--sandbox", "workspace-write"]);
+        self.run(cmd, dir, model, prompt, usage)
+    }
+
+    fn run(
+        &self,
+        mut cmd: Command,
+        dir: &Path,
+        model: Option<&str>,
+        prompt: &str,
+        usage: &mut Usage,
+    ) -> Result<String> {
+        cmd.current_dir(dir)
+            .args(["--json", "--ephemeral", "--color", "never"]);
+        if let Some(model) = model {
+            cmd.args(["--model", model]);
+        }
+        // `-` reads the prompt from stdin.
+        cmd.arg("-");
+        usage.calls += 1;
+        let out = process::run(cmd, prompt, self.timeout)?;
+        let (text, error) = parse_events(&out.stdout, usage);
+        if !out.success || text.is_none() {
+            let why = error.unwrap_or_else(|| process::tail(out.stderr.trim(), 2000));
+            bail!("Codex failed: {why}");
+        }
+        Ok(text.unwrap_or_default())
+    }
+}
+
+/// OpenAI's structured output wants every object closed.
+fn strict(mut schema: Value) -> Value {
+    if let Some(object) = schema.as_object_mut() {
+        if object.get("type") == Some(&json!("object")) {
+            object.insert("additionalProperties".into(), json!(false));
+        }
+        for value in object.values_mut() {
+            *value = strict(value.take());
+        }
+    }
+    schema
+}
+
+/// Reads the JSON lines from `codex exec --json`: the last message and the last error.
+fn parse_events(stdout: &str, usage: &mut Usage) -> (Option<String>, Option<String>) {
+    let mut text = None;
+    let mut error = None;
+    for event in stdout
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    {
+        match event["type"].as_str() {
+            Some("item.completed") if event["item"]["type"] == "agent_message" => {
+                text = event["item"]["text"].as_str().map(str::to_owned);
+            }
+            Some("turn.completed") => {
+                let tokens = |name: &str| event["usage"][name].as_u64().unwrap_or(0);
+                let cached = tokens("cached_input_tokens");
+                usage.input_tokens += tokens("input_tokens").saturating_sub(cached);
+                usage.cache_read_tokens += cached;
+                usage.output_tokens += tokens("output_tokens");
+            }
+            Some("turn.failed") => {
+                text = None;
+                error = event["error"]["message"].as_str().map(str::to_owned);
+            }
+            Some("error") => error = event["message"].as_str().map(str::to_owned),
+            _ => {}
+        }
+    }
+    (text, error)
+}

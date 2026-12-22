@@ -242,17 +242,17 @@ fn note(event: &Event) -> Option<String> {
 
 fn plain(event: &Event, tasks: usize) -> String {
     match event {
-        Event::Planning => "[plan] Claude is planning".into(),
+        Event::Planning => "[plan] planning".into(),
         Event::SettingUp => "[work] running the setup command".into(),
         Event::Coding { task, attempt } => {
-            format!("[work] task {task}/{tasks}: OpenCode is coding (attempt {attempt})")
+            format!("[work] task {task}/{tasks}: coding (attempt {attempt})")
         }
         Event::Testing { task } => format!("[work] task {task}/{tasks}: testing"),
-        Event::Reviewing { task } => format!("[review] task {task}/{tasks}: Claude is reviewing"),
+        Event::Reviewing { task } => format!("[review] task {task}/{tasks}: reviewing"),
         Event::Rejected { task, feedback } => format!("[review] task {task} rejected: {feedback}"),
         Event::Committed { task } => format!("[review] task {task}/{tasks} committed"),
-        Event::Learning => "[review] Claude is looking for lessons".into(),
-        Event::Describing => "[publish] Claude is writing the pull request".into(),
+        Event::Learning => "[review] looking for lessons".into(),
+        Event::Describing => "[publish] writing the pull request".into(),
         Event::Warning { message } => format!("Warning: {message}"),
     }
 }

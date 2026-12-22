@@ -9,7 +9,7 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 
 ## Decisions (2026-12-22)
 - Rust. Windows release first, other platforms later.
-- Claude and OpenCode only. No other providers.
+- Claude, OpenCode and Codex. The owner asked for Codex on 2026-12-22. No other providers.
 - Drive the installed CLIs with their own sign-in, as T3 Code does. No API keys for Claude.
 - Reuse T3 Code's UI ideas and standalone components (MIT) under our own branding.
 - Build the engine and CLI first, then the Tauri desktop app.
@@ -23,6 +23,9 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 
 - The owner wants both a CLI and a desktop GUI, in the manner of T3 Code (2026-12-22). The UI is our own CSS with
   T3 Code's dark colors; no T3 files are copied.
+
+- Codex 0.179.0 has no setting for an extra skills folder, so its prompt lists the stage's `SKILL.md` paths. Its
+  flags were checked against `--help`; no signed-in Codex run has been made.
 
 ## Facts worth keeping
 - `claude -p` and the Agent SDK draw on the plan's normal limits when signed in with a plan. Anthropic announced and then

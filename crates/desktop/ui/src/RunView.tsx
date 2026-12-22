@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type PastRun, type Project, type Stage } from "./api";
+import { api, CLI_NAMES, type PastRun, type Project, type Stage } from "./api";
 import type { Session } from "./session";
 import { STAGES, type Steps } from "./steps";
 
@@ -109,7 +109,7 @@ function Composer({ project, stages, busy, onPlan, onSettings }: Props & { proje
       <div className="bar">
         {stages.map((s) => (
           <button key={s.stage} className="chip" onClick={onSettings} title={`${TITLES[s.stage]} agent`}>
-            <b>{TITLES[s.stage]}</b> {s.model ?? "default"}
+            <b>{TITLES[s.stage]}</b> {s.model ?? CLI_NAMES[s.cli]}
             {s.skills.length > 0 && <em>{s.skills.length}</em>}
           </button>
         ))}
@@ -144,7 +144,7 @@ function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
               <span className="status">{step.state === "done" ? "✓" : step.state === "failed" ? "✕" : ""}</span>
               <b>{TITLES[name]}</b>
               <span className="model">
-                {agent?.cli} · {agent?.model ?? "default"}
+                {agent && CLI_NAMES[agent.cli]} · {agent?.model ?? "default"}
               </span>
               <span className="detail">{step.state === "done" ? "" : step.detail}</span>
               <span className="time">{step.state === "waiting" ? "" : clock(spent)}</span>
@@ -290,7 +290,10 @@ function Live({ session, steps, stages, busy, onSession, onAct }: Props & { sess
               <p className="error">Pushed, but could not open the pull request: {published.pushedOnly}</p>
             )}
             <p className="muted">
-              Claude {result.usage.claude.calls} calls, OpenCode {result.usage.opencode.calls} calls.
+              {(["claude", "opencode", "codex"] as const)
+                .filter((cli) => result.usage[cli].calls > 0)
+                .map((cli) => `${CLI_NAMES[cli]} ${result.usage[cli].calls} calls`)
+                .join(", ")}
             </p>
           </div>
         </>

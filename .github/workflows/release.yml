@@ -69,6 +69,9 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           mkdir dist
+          # The app shows these notes before it updates.
+          awk -v want="## ${TAG#v}" '$0 == want {on=1; next} /^## / {on=0} on' CHANGELOG.md > dist/NOTES.md
+          test -s dist/NOTES.md || { echo "CHANGELOG.md has no section for $TAG"; exit 1; }
           cp target/release/planforge.exe README.md THIRD_PARTY_NOTICES.md dist/
           cp target/release/bundle/nsis/*-setup.exe "dist/PlanForge-$TAG-windows-x64-setup.exe"
           cd dist
@@ -77,4 +80,4 @@ jobs:
           sha256sum planforge.exe "planforge-$TAG-windows-x64.zip" "PlanForge-$TAG-windows-x64-setup.exe" > SHA256SUMS.txt
           gh release create "$TAG" "PlanForge-$TAG-windows-x64-setup.exe" planforge.exe \
             "planforge-$TAG-windows-x64.zip" SHA256SUMS.txt \
-            --target "$GITHUB_SHA" --title "PlanForge $TAG" --generate-notes
+            --target "$GITHUB_SHA" --title "PlanForge $TAG" --notes-file NOTES.md

@@ -1,16 +1,21 @@
 //! The desktop app. It calls the same engine as the CLI and keeps no logic of its own.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod update;
+
 use anyhow::{anyhow, bail, Context, Result};
 use planforge_core::{
     claude::Claude,
+    clis::Clis,
+    codex::Codex,
     git, locate,
     memory::{self, Memory},
     opencode::OpenCode,
     pipeline::{Event, Finished, Pipeline, Plan},
     publish::{self, Draft, Published},
     skills,
-    stage::{Agents, Settings, Stage},
+    stage::{Agents, Cli, Settings, Stage},
+    update::Update,
     usage::Totals,
 };
 use serde::{Deserialize, Serialize};
@@ -78,13 +83,6 @@ fn with_pipeline<T>(
     usage: &mut Totals,
     work: impl FnOnce(&Pipeline) -> Result<T>,
 ) -> Result<T> {
-    let claude = Claude {
-        binary: locate::claude()?,
-        timeout: AGENT_TIMEOUT,
-    };
-    if !claude.signed_in()? {
-        bail!("Claude Code is not signed in. Run `claude auth login` in a terminal first.");
-    }
     let repo = git::root(&project.path)?;
     let data = memory::data_dir();
     let memory = Memory::open(&data, &repo)?;
@@ -92,13 +90,10 @@ fn with_pipeline<T>(
     let on_event = |event: Event| {
         let _ = handle.emit("run-event", &event);
     };
+    let agents = Agents::load(&data)?;
     let pipeline = Pipeline {
-        claude,
-        opencode: OpenCode {
-            binary: locate::opencode()?,
-            timeout: AGENT_TIMEOUT,
-        },
-        agents: Agents::load(&data)?,
+        clis: Clis::connect(&agents, AGENT_TIMEOUT)?,
+        agents,
         repo,
         data,
         memory: &memory,
@@ -296,7 +291,8 @@ fn stage_views() -> Result<Vec<Value>> {
         .map(|stage| {
             Ok(json!({
                 "stage": stage,
-                "cli": stage.cli(),
+                "cli": settings.cli(stage),
+                "choices": stage.choices(),
                 "model": settings.models.get(&stage),
                 "skills": skills::installed(&data, stage)?.map(|s| s.names).unwrap_or_default(),
             }))
@@ -340,13 +336,35 @@ async fn remove_skill(stage: Stage, name: String) -> Result<Vec<Value>, String> 
 }
 
 #[tauri::command]
-async fn work_models() -> Result<Vec<String>, String> {
-    blocking(|| {
-        OpenCode {
-            binary: locate::opencode()?,
-            timeout: AGENT_TIMEOUT,
+async fn set_cli(stage: Stage, cli: Cli) -> Result<Vec<Value>, String> {
+    blocking(move || {
+        let data = memory::data_dir();
+        let mut settings = Settings::load(&data)?;
+        settings.set_cli(stage, cli)?;
+        settings.save(&data)?;
+        stage_views()
+    })
+    .await
+}
+
+/// The models to suggest for one CLI.
+#[tauri::command]
+async fn models(cli: Cli) -> Result<Vec<String>, String> {
+    blocking(move || {
+        let timeout = AGENT_TIMEOUT;
+        match cli {
+            Cli::Claude => Ok(["opus", "sonnet", "haiku"].map(String::from).to_vec()),
+            Cli::OpenCode => OpenCode {
+                binary: locate::opencode()?,
+                timeout,
+            }
+            .models(),
+            Cli::Codex => Codex {
+                binary: locate::codex()?,
+                timeout,
+            }
+            .models(),
         }
-        .models()
     })
     .await
 }
@@ -355,32 +373,52 @@ async fn work_models() -> Result<Vec<String>, String> {
 #[tauri::command]
 async fn doctor() -> Result<Value, String> {
     blocking(|| {
+        let timeout = AGENT_TIMEOUT;
         let claude = locate::claude().and_then(|binary| {
-            let signed_in = Claude {
-                binary,
-                timeout: AGENT_TIMEOUT,
-            }
-            .signed_in()?;
-            if !signed_in {
+            if !(Claude { binary, timeout }).signed_in()? {
                 bail!("not signed in. Run `claude auth login`.");
             }
             Ok("installed and signed in".to_owned())
         });
         let opencode = locate::opencode().and_then(|binary| {
-            let version = OpenCode {
-                binary,
-                timeout: AGENT_TIMEOUT,
-            }
-            .version()?;
+            let version = OpenCode { binary, timeout }.version()?;
             Ok(format!("version {version}"))
+        });
+        let codex = locate::codex().and_then(|binary| {
+            if !(Codex { binary, timeout }).signed_in()? {
+                bail!("not signed in. Run `codex login`.");
+            }
+            Ok("installed and signed in".to_owned())
         });
         let view = |result: Result<String>| match result {
             Ok(text) => json!({ "ok": true, "text": text }),
             Err(error) => json!({ "ok": false, "text": format!("{error:#}") }),
         };
-        Ok(json!({ "claude": view(claude), "opencode": view(opencode) }))
+        Ok(json!({ "claude": view(claude), "opencode": view(opencode), "codex": view(codex) }))
     })
     .await
+}
+
+#[tauri::command]
+async fn check_update() -> Result<Option<Update>, String> {
+    blocking(update::check).await
+}
+
+/// Installs the newest release, then closes so the installer can replace the app.
+#[tauri::command]
+async fn update_now(handle: AppHandle, app: State<'_, App>) -> Result<(), String> {
+    with_run(&app, move |_| {
+        let found = update::check()?.context("PlanForge is already up to date.")?;
+        update::install(&found)?;
+        handle.exit(0);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
 }
 
 fn main() {
@@ -400,8 +438,12 @@ fn main() {
             set_model,
             add_skill,
             remove_skill,
-            work_models,
+            set_cli,
+            models,
             doctor,
+            check_update,
+            update_now,
+            app_version,
         ])
         .run(tauri::generate_context!())
         .expect("the window could not open");
