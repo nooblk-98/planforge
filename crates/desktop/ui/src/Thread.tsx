@@ -27,6 +27,7 @@ const ACTIVITY = [
   ["Coding", Code],
   ["Testing", FlaskConical],
   ["Reviewing", ScanSearch],
+  ["Running the app", FlaskConical],
   ["Committed", GitCommitHorizontal],
   ["Rejected", CircleAlert],
   ["Warning", CircleAlert],
@@ -315,6 +316,17 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
       )}
       {result && (
         <>
+          {result.tried && (
+            <div className={cn(CARD, result.tried.passed ? "border-success/40" : "border-error/40")}>
+              <h3 className="m-0 mb-1 flex items-center gap-2 text-sm font-semibold">
+                <Dot tone={result.tried.passed ? "success" : "error"} />
+                {result.tried.passed ? "Tested: the app was run and works" : "Tested: the app did not pass"}
+              </h3>
+              <p className="my-0 max-h-48 overflow-y-auto text-sm whitespace-pre-wrap text-muted-foreground">
+                {result.tried.report}
+              </p>
+            </div>
+          )}
           <div className={cn(CARD, applied.includes(result.branch) ? "border-success/40" : "border-primary/50")}>
             <h3 className="m-0 mb-1 text-sm font-semibold">
               {applied.includes(result.branch) ? "Applied to your folder" : "Done. Your folder has not changed yet."}

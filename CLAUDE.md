@@ -20,7 +20,8 @@ Claude, OpenCode and Codex can each run any stage. All run as the user's install
 - Send prompts through stdin, never as arguments. Windows limits command lines.
 - Plan, review and publish are read-only on every CLI: Claude gets read-only tools plus `Skill`, Codex runs with
   `--sandbox read-only`, OpenCode with an agent that denies everything but reading and without the project's config.
-  Only the coding agent (the planner itself for a small change) edits files, and it may never commit or push.
+  Only the coding agent (the planner itself for a small change) edits files, and it may never commit or push. The test
+  agent runs commands like the coder does, and whatever it changes is thrown away.
 - The test command comes from the user, never from a model.
 - Every release needs a `CHANGELOG.md` section: the app shows it before updating.
 - The updater downloads only this repository's release files, checks their SHA-256 and runs only on the user's click.

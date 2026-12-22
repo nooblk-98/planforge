@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+- A Test stage before Publish runs what was built: it starts the app, tries it and runs your project's tests, then
+  says whether it works. If it does not, the coder gets one round to fix it. It has its own agent, model and skills.
+- A server an agent leaves running no longer keeps a step from finishing.
+
 ## 0.9.0
 - Watch the agents work: every file read, search, command and edit appears in the chat as it happens.
 - A panel on the right shows the four stages, with buttons to merge the changes into your folder and to commit.

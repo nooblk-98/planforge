@@ -7,6 +7,8 @@ export type RunEvent =
   | { type: "testing" | "reviewing" | "committed"; task: number }
   | { type: "rejected"; task: number; feedback: string }
   | { type: "warning"; message: string }
+  | { type: "trying"; attempt: number }
+  | { type: "tried"; passed: boolean }
   | { type: "activity"; stage: StageName; text: string };
 
 /** One line of the live feed under the message. */
@@ -19,11 +21,11 @@ export type State = "waiting" | "running" | "done" | "failed";
 export type Step = { state: State; detail: string; since: number; spent: number; log: string[] };
 export type Steps = Record<StageName, Step>;
 
-export const STAGES: StageName[] = ["plan", "work", "review", "publish"];
-export const TITLES: Record<StageName, string> = { plan: "Plan", work: "Work", review: "Review", publish: "Publish" };
+export const STAGES: StageName[] = ["plan", "work", "review", "test", "publish"];
+export const TITLES: Record<StageName, string> = { plan: "Plan", work: "Work", review: "Review", test: "Test", publish: "Publish" };
 
 const idle = (): Step => ({ state: "waiting", detail: "", since: 0, spent: 0, log: [] });
-export const freshSteps = (): Steps => ({ plan: idle(), work: idle(), review: idle(), publish: idle() });
+export const freshSteps = (): Steps => ({ plan: idle(), work: idle(), review: idle(), test: idle(), publish: idle() });
 
 function moveTo(step: Step, state: State, now: number): Step {
   const spent = step.spent + (step.state === "running" ? now - step.since : 0);
@@ -108,6 +110,15 @@ export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.n
       break;
     case "learning":
       run("review", "looking for lessons", "Looking for lessons");
+      break;
+    case "trying":
+      finish("work", "done");
+      finish("review", "done");
+      run("test", event.attempt > 1 ? "running it again" : "running the app", "Running the app to test it");
+      break;
+    case "tried":
+      next.test = { ...next.test, detail: event.passed ? "" : "did not pass" };
+      finish("test", event.passed ? "done" : "failed");
       break;
     case "describing":
       finish("review", "done");

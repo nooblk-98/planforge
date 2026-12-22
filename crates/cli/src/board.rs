@@ -36,9 +36,9 @@ impl Line {
 }
 
 struct Inner {
-    lines: [Line; 4],
+    lines: [Line; 5],
     /// Model and skill count, shown beside each stage name.
-    labels: [String; 4],
+    labels: [String; 5],
     tasks: usize,
     /// Present while the view is animating.
     live: Option<(MultiProgress, Vec<ProgressBar>)>,
@@ -51,7 +51,7 @@ pub struct Board {
 }
 
 impl Board {
-    pub fn new(labels: [String; 4]) -> Self {
+    pub fn new(labels: [String; 5]) -> Self {
         let line = Line {
             state: State::Waiting,
             detail: String::new(),
@@ -112,7 +112,7 @@ impl Inner {
             return;
         }
         let multi = MultiProgress::new();
-        let bars = (0..4)
+        let bars = (0..Stage::ALL.len())
             .map(|_| multi.add(ProgressBar::new_spinner()))
             .collect();
         self.live = Some((multi, bars));
@@ -177,7 +177,7 @@ impl Inner {
 fn apply(inner: &mut Inner, event: &Event) {
     let tasks = inner.tasks;
     let of = |task: &usize| format!("task {task}/{tasks}");
-    let [plan, work, review, publish] = &mut inner.lines;
+    let [plan, work, review, test, publish] = &mut inner.lines;
     let run = |line: &mut Line, detail: String| {
         if line.state != State::Running {
             line.set(State::Running);
@@ -223,6 +223,16 @@ fn apply(inner: &mut Inner, event: &Event) {
             finish(review, State::Done);
         }
         Event::Learning => run(review, "looking for lessons".into()),
+        Event::Trying { .. } => {
+            finish(work, State::Done);
+            finish(review, State::Done);
+            run(test, "running the app".into());
+        }
+        Event::Tried { passed } => {
+            let state = if *passed { State::Done } else { State::Failed };
+            test.detail = if *passed { "" } else { "did not pass" }.into();
+            finish(test, state);
+        }
         Event::Describing => {
             finish(review, State::Done);
             run(publish, "writing the pull request".into());
@@ -231,7 +241,7 @@ fn apply(inner: &mut Inner, event: &Event) {
         Event::Activity { text, .. } => {
             let text = text.lines().next().unwrap_or("");
             let text: String = text.chars().take(50).collect();
-            for line in [plan, work, review, publish] {
+            for line in [plan, work, review, test, publish] {
                 if line.state == State::Running {
                     line.detail.clone_from(&text);
                 }
@@ -261,6 +271,9 @@ fn plain(event: &Event, tasks: usize) -> String {
         Event::Rejected { task, feedback } => format!("[review] task {task} rejected: {feedback}"),
         Event::Committed { task } => format!("[review] task {task}/{tasks} committed"),
         Event::Learning => "[review] looking for lessons".into(),
+        Event::Trying { .. } => "[test] running the app".into(),
+        Event::Tried { passed: true } => "[test] the app works".into(),
+        Event::Tried { passed: false } => "[test] the app did not pass".into(),
         Event::Describing => "[publish] writing the pull request".into(),
         Event::Warning { message } => format!("Warning: {message}"),
         Event::Activity { stage, text } => format!("[{}] {text}", stage.name()),
@@ -272,6 +285,7 @@ fn title(stage: Stage) -> &'static str {
         Stage::Plan => "Plan",
         Stage::Work => "Work",
         Stage::Review => "Review",
+        Stage::Test => "Test",
         Stage::Publish => "Publish",
     }
 }
@@ -285,7 +299,7 @@ fn clock(time: Duration) -> String {
 mod tests {
     use super::*;
 
-    fn states(board: &Board) -> [State; 4] {
+    fn states(board: &Board) -> [State; 5] {
         std::array::from_fn(|i| board.inner.borrow().lines[i].state)
     }
 
@@ -297,7 +311,7 @@ mod tests {
         board.set_tasks(1);
         board.event(Event::Planning);
         board.stop(true);
-        assert_eq!(states(&board), [Done, Waiting, Waiting, Waiting]);
+        assert_eq!(states(&board), [Done, Waiting, Waiting, Waiting, Waiting]);
         board.event(Event::Coding {
             task: 1,
             attempt: 1,
@@ -307,16 +321,16 @@ mod tests {
             task: 1,
             feedback: "no".into(),
         });
-        assert_eq!(states(&board), [Done, Done, Failed, Waiting]);
+        assert_eq!(states(&board), [Done, Done, Failed, Waiting, Waiting]);
         board.event(Event::Coding {
             task: 1,
             attempt: 2,
         });
-        assert_eq!(states(&board), [Done, Running, Waiting, Waiting]);
+        assert_eq!(states(&board), [Done, Running, Waiting, Waiting, Waiting]);
         board.event(Event::Reviewing { task: 1 });
         board.event(Event::Committed { task: 1 });
         board.event(Event::Describing);
         board.stop(false);
-        assert_eq!(states(&board), [Done, Done, Done, Failed]);
+        assert_eq!(states(&board), [Done, Done, Done, Waiting, Failed]);
     }
 }

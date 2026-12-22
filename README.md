@@ -27,7 +27,7 @@ Or, with Rust installed, build it from this folder:
 Add any folder with code. It does not need git: for a folder without it, PlanForge keeps the history it needs in its
 own data folder. Describe a change, approve the plan and watch every file read, command and edit as it happens. Each
 run works on a copy. "Apply to my folder" merges the result into your project, and the next message in the chat builds
-on it either way. The panel on the right shows the four stages and has Merge and Commit buttons.
+on it either way. The panel on the right shows the stages and has Merge and Commit buttons.
 
 The planner decides how much a message needs. It answers a question itself, makes a small edit without a separate
 review, offers a button when you ask to merge or commit, and hands anything larger to the coding and review stages.
@@ -56,7 +56,7 @@ You approve the plan first. Work happens on a new branch in a separate folder, s
 After each run PlanForge prints what Claude and OpenCode used, and saves a JSON record with the usage, attempts and
 outcome. The dollar figures are the CLIs' estimates, not a subscription bill.
 
-## The four stages
+## The five stages
 
 A run shows one line per stage with a spinner, then a tick or a cross and the time it took.
 
@@ -65,6 +65,7 @@ A run shows one line per stage with a spinner, then a tick or a cross and the ti
 | Plan | Claude | Splits your goal into tasks. You approve them. |
 | Work | OpenCode | Writes the code, then your test command runs. |
 | Review | Claude | Reviews the diff and suggests lessons. |
+| Test | Claude | Runs what was built and reports whether it works. |
 | Publish | Claude | Writes the pull request. |
 
 After a passing run, if the repository has an `origin` remote, PlanForge asks before it writes the pull request, and

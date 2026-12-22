@@ -262,6 +262,13 @@ pub fn commit(worktree: &Path, message: &str) -> Result<()> {
     git(worktree, &["commit", "-m", message]).map(drop)
 }
 
+/// Puts a run's own worktree back to `commit`, throwing away what was changed or added.
+/// Never call this on the user's folder.
+pub fn discard(worktree: &Path, commit: &str) -> Result<()> {
+    git(worktree, &["reset", "-q", "--hard", commit])?;
+    git(worktree, &["clean", "-fdq"]).map(drop)
+}
+
 /// The commit a run starts from.
 pub fn head(repo: &Path) -> Result<String> {
     Ok(git(repo, &["rev-parse", "HEAD"])?.trim().to_owned())

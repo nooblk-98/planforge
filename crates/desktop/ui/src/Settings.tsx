@@ -27,6 +27,7 @@ const ABOUT: Record<StageName, string> = {
   plan: "Reads the code and splits your goal into tasks.",
   work: "Writes the code, one task at a time.",
   review: "Checks each diff and suggests lessons.",
+  test: "Runs what was built and reports whether it works.",
   publish: "Writes the pull request.",
 };
 
