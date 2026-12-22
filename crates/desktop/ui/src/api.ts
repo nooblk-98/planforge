@@ -55,6 +55,8 @@ export type PastRun = {
 
 export type ProjectInfo = {
   branch: string | null;
+  /** The branches to switch between; none for a folder without git. */
+  branches: string[];
   files: string[];
   /** A folder without git of its own. */
   plain: boolean;
@@ -92,11 +94,13 @@ export const api = {
   /** Returns the files that clash, or none when the changes were applied. */
   applyRun: (path: string, branch: string, keep?: "mine" | "runs") =>
     invoke<string[]>("apply_run", { path, branch, keep }),
+  undoRun: (branch: string) => invoke<void>("undo_run", { branch }),
+  switchBranch: (path: string, branch: string) => invoke<void>("switch_branch", { path, branch }),
   commitFolder: (path: string, message: string) => invoke<void>("commit_folder", { path, message }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   execute: () => invoke<Result>("execute"),
   draft: () => invoke<Draft>("draft"),
-  publish: (draft: Draft) => invoke<{ url?: string; pushedOnly?: string }>("publish_run", { draft }),
+  publish: (draft: Draft) => invoke<{ branch: string; url?: string; pushedOnly?: string }>("publish_run", { draft }),
   stop: () => invoke<void>("stop"),
   forgetRequirement: (path: string, requirement: string) =>
     invoke<void>("forget_requirement", { path, requirement }),

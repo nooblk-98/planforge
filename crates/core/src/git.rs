@@ -1,4 +1,5 @@
-//! Each run works on its own branch in its own worktree, away from the user's files.
+//! Each run works in its own worktree, away from the user's files, and lands on the branch
+//! the user has checked out.
 use crate::{locate, memory, process};
 use anyhow::{bail, Context, Result};
 use std::fs;
@@ -231,22 +232,38 @@ pub enum Keep {
     Runs,
 }
 
+/// What it takes to take an applied run back out.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Undo {
+    before: String,
+    after: String,
+    /// The run's last commit and the branch name it had, so it can be applied again.
+    tip: String,
+    branch: String,
+    /// The user's untracked files the run wrote over, and where their copies are.
+    replaced: Vec<(String, PathBuf)>,
+}
+
 /// What applying a run came to.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Applied {
-    Done,
+    Done(Undo),
     /// The folder is unchanged. These files differ in it, so the user has to choose.
     Clash(Vec<String>),
 }
 
-/// Merges a run's branch into the folder. Only on the user's click. With no `keep`,
-/// a clash changes nothing and names the files.
+/// Merges a run into the branch the folder has checked out, and drops the run's own
+/// branch. With no `keep`, a clash changes nothing and names the files.
 pub fn apply(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Applied> {
     if !branch.starts_with("planforge/") {
         bail!("only a PlanForge run can be applied");
     }
     snapshot(repo)?;
     set_identity(repo)?;
+    let before = head(repo)?;
+    let tip = git(repo, &["rev-parse", "--verify", branch])?
+        .trim()
+        .to_owned();
 
     // Files git does not track, which the merge would have to write over.
     let new = git(repo, &["diff", "--name-only", "-z", "HEAD", branch])?;
@@ -257,12 +274,9 @@ pub fn apply(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Applied> {
         .filter(|f| !tracked.contains(f) && repo.join(f).is_file())
         .map(str::to_owned)
         .collect();
-    let Some(keep) = keep else {
-        if !in_the_way.is_empty() {
-            return Ok(Applied::Clash(in_the_way));
-        }
-        return merge(repo, branch, None);
-    };
+    if keep.is_none() && !in_the_way.is_empty() {
+        return Ok(Applied::Clash(in_the_way));
+    }
 
     // Set aside, so nothing of the user's is ever lost.
     let aside = memory::data_dir().join("backup").join(
@@ -271,25 +285,69 @@ pub fn apply(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Applied> {
             .as_millis()
             .to_string(),
     );
+    let mut replaced = Vec::new();
     for file in &in_the_way {
         let to = aside.join(file);
         fs::create_dir_all(to.parent().context("a file without a folder")?)?;
         fs::copy(repo.join(file), &to)?;
         fs::remove_file(repo.join(file))?;
+        replaced.push((file.clone(), to));
     }
-    let result = merge(repo, branch, Some(keep));
-    // Mine are put back after the merge, and also when it failed.
-    if keep == Keep::Mine || result.is_err() {
-        for file in &in_the_way {
-            fs::copy(aside.join(file), repo.join(file))?;
+    let result = merge(repo, branch, keep);
+    // Mine are put back after the merge, and also when it did not happen.
+    if keep == Some(Keep::Mine) || !matches!(result, Ok(None)) {
+        for (file, copy) in &replaced {
+            fs::copy(copy, repo.join(file))?;
         }
     }
-    result
+    if let Some(clashed) = result? {
+        return Ok(Applied::Clash(clashed));
+    }
+    if keep == Some(Keep::Mine) {
+        replaced.clear();
+    }
+    let after = head(repo)?;
+    // The work is on the user's branch now. A leftover name is only clutter.
+    let _ = drop_branch(repo, branch);
+    Ok(Applied::Done(Undo {
+        before,
+        after,
+        tip,
+        branch: branch.to_owned(),
+        replaced,
+    }))
 }
 
-fn merge(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Applied> {
+/// Deletes a run's branch, leaving its worktree on the same commit.
+fn drop_branch(repo: &Path, branch: &str) -> Result<()> {
+    let list = git(repo, &["worktree", "list", "--porcelain"])?;
+    let held = format!("branch refs/heads/{branch}");
+    for block in list.split("\n\n") {
+        if block.lines().any(|line| line.trim_end() == held) {
+            if let Some(path) = block.lines().find_map(|l| l.strip_prefix("worktree ")) {
+                git(Path::new(path.trim_end()), &["checkout", "-q", "--detach"])?;
+            }
+        }
+    }
+    git(repo, &["branch", "-q", "-D", branch]).map(drop)
+}
+
+/// Takes the last applied run back out, on the user's click. Their uncommitted edits stay.
+pub fn undo(repo: &Path, undo: &Undo) -> Result<()> {
+    if head(repo)? != undo.after {
+        bail!("there are newer commits, or another branch is checked out, so it cannot be undone");
+    }
+    git(repo, &["reset", "-q", "--keep", &undo.before])?;
+    for (file, copy) in &undo.replaced {
+        fs::copy(copy, repo.join(file))?;
+    }
+    git(repo, &["branch", &undo.branch, &undo.tip]).map(drop)
+}
+
+/// `Some` names the files that clash, and then the folder is as it was.
+fn merge(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Option<Vec<String>>> {
     let Err(error) = git(repo, &["merge", "--no-edit", branch]) else {
-        return Ok(Applied::Done);
+        return Ok(None);
     };
     let clashed = git(repo, &["diff", "--name-only", "-z", "--diff-filter=U"])?;
     let clashed: Vec<String> = clashed.split_terminator('\0').map(str::to_owned).collect();
@@ -298,12 +356,12 @@ fn merge(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Applied> {
         _ => Err(error),
     };
     match resolved {
-        Ok(()) => Ok(Applied::Done),
+        Ok(()) => Ok(None),
         Err(error) => {
             // Leaves the folder as it was.
             let _ = git(repo, &["merge", "--abort"]);
             if keep.is_none() && !clashed.is_empty() {
-                return Ok(Applied::Clash(clashed));
+                return Ok(Some(clashed));
             }
             bail!(
                 "Could not apply the changes, and your folder is unchanged. If you edited the same \
@@ -391,6 +449,64 @@ pub fn remove_worktree(repo: &Path, path: &Path, branch: Option<&str>) -> Result
         git(repo, &["branch", "-q", "-D", branch])?;
     }
     Ok(())
+}
+
+/// The branches the user can switch to. A folder without git has none.
+pub fn branches(repo: &Path) -> Result<Vec<String>> {
+    if is_plain(repo) {
+        return Ok(Vec::new());
+    }
+    let list = git(
+        repo,
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    )?;
+    Ok(list
+        .lines()
+        .filter(|name| !name.starts_with("planforge/"))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Checks out another of the user's branches. Git refuses if that would lose an edit.
+pub fn switch(repo: &Path, branch: &str) -> Result<()> {
+    if !branches(repo)?.iter().any(|name| name == branch) {
+        bail!("there is no branch called {branch}");
+    }
+    git(repo, &["switch", "-q", branch]).map(drop)
+}
+
+/// The branch `origin` treats as its main one, when it says.
+pub fn default_branch(repo: &Path) -> Result<Option<String>> {
+    let out = git(repo, &["ls-remote", "--symref", "origin", "HEAD"])?;
+    Ok(out.lines().find_map(|line| {
+        let name = line.strip_prefix("ref: refs/heads/")?;
+        name.split_whitespace().next().map(str::to_owned)
+    }))
+}
+
+/// A new branch named `wanted` at the current commit, without switching to it. A name
+/// already used for another commit gets a number.
+pub fn branch_here(repo: &Path, wanted: &str) -> Result<String> {
+    let here = head(repo)?;
+    for n in 1..100 {
+        let name = match n {
+            1 => wanted.to_owned(),
+            _ => format!("{wanted}-{n}"),
+        };
+        match git(
+            repo,
+            &["rev-parse", "-q", "--verify", &format!("refs/heads/{name}")],
+        ) {
+            // Left by an earlier try for the same work.
+            Ok(there) if there.trim() == here => return Ok(name),
+            Ok(_) => continue,
+            Err(_) => {
+                git(repo, &["branch", &name])?;
+                return Ok(name);
+            }
+        }
+    }
+    bail!("too many branches called {wanted}")
 }
 
 /// Where a run started, kept as a ref that belongs to its worktree alone.

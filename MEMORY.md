@@ -17,7 +17,7 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 
 - Four stages: plan, review and publish on Claude, work on OpenCode. Each has its own model and skills, and uses all
   its skills by default. The owner asked for this on 2026-12-22.
-- Publish asks first, then pushes the run branch and opens a PR with `gh`. It never merges.
+- Publish asks first, then pushes and opens a PR with `gh`. It never merges on GitHub.
 - Stage skills live in `<data>/skills/<stage>/`, a Claude plugin folder (`--plugin-dir`) that OpenCode reads through
   `skills.paths`.
 
@@ -26,7 +26,8 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
   depend on its own server. The owner said on 2026-12-22 that reusing its UI is fine, with the MIT notice.
 - Any folder can be a project, without git (owner, 2026-12-22): plain folders get a git directory in
   `<data>/folders/`, used through `GIT_DIR`. Nothing is written into the folder.
-- Apply and Commit act on the user's folder, only on their click (owner asked for both buttons).
+- A finished run merges into the checked-out branch by itself, with Undo; feature branch only for a PR (owner,
+  2026-12-22, "like Claude desktop"). The private worktree stays, so Test can discard its changes safely.
 - The planner picks per message: answer, small edit by itself (`direct`, no review), `action` apply or commit, or
   full hand-off. The owner rejected a manual simple/agentic toggle.
 - Follow-ups stay in one chat; until applied, the next run starts from the previous run's worktree.
@@ -50,7 +51,7 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 
 - Review and Test loop back to Work up to `rounds` (Settings, default 3). Stage instructions are editable
   (`settings.prompts`); goal, diff and safety lines are appended by the engine (owner, 2026-12-22).
-- Publish means commit (merge into their folder), push, or pull request (owner).
+- Publish means commit, push, or pull request (owner).
 
 - "Run app" (owner, 2026-12-22, "like Claude desktop"): `run.rs` serves `index.html` or runs the `package.json`
   script, shown in an iframe preview. Planner action `run` starts it; `test` has an agent check it.

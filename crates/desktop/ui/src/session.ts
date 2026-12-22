@@ -15,7 +15,7 @@ export type Session = {
   approved?: boolean;
   result?: Result;
   draft?: Draft;
-  published?: { url?: string; pushedOnly?: string };
+  published?: { branch: string; url?: string; pushedOnly?: string };
   /** The branch went to origin without a pull request. */
   pushed?: boolean;
 };

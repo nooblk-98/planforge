@@ -58,6 +58,7 @@ export function App() {
   const [started, setStarted] = useState<Started | null>(null);
   const [preview, setPreview] = useState(false);
   /** Files that differ in the folder from what Apply would write. */
+  const [undoable, setUndoable] = useState<string | null>(null);
   const [clash, setClash] = useState<{ branch: string; files: string[] } | null>(null);
   const [panel, setPanel] = useState(() => localStorage.getItem("panel") !== "hidden");
   const [busy, setBusy] = useState(false);
@@ -197,9 +198,28 @@ export function App() {
     void act(async () => {
       const files = await api.applyRun(selected, branch, keep);
       if (files.length) setClash({ branch, files });
-      else setApplied((current) => [...current, branch]);
+      else {
+        setApplied((current) => [...current, branch]);
+        setUndoable(branch);
+      }
+      readInfo();
     });
   };
+  const undo = (branch: string) =>
+    void act(async () => {
+      await api.undoRun(branch);
+      setApplied((current) => current.filter((b) => b !== branch));
+      setUndoable(null);
+      readInfo();
+    });
+  // A finished run goes straight onto the branch that is checked out. Undo takes it back.
+  const added = useRef(new Set<string>());
+  useEffect(() => {
+    const branch = session?.result?.branch;
+    if (!branch || busy || session.path !== selected || added.current.has(branch)) return;
+    added.current.add(branch);
+    applyBranch(branch);
+  }, [session?.result?.branch, busy, selected]);
   const commit = (message: string) => {
     if (selected) void act(() => api.commitFolder(selected, message));
   };
@@ -407,6 +427,7 @@ export function App() {
                   feed={feed}
                   busy={busy}
                   applied={applied}
+                  current={info?.branch ?? null}
                   onApply={applyBranch}
                   onCommit={() => commit(live.goal.length < 60 ? live.goal : "Update")}
                   onRun={() => void startApp(project.path, runCommandOf(project.path))}
@@ -479,6 +500,7 @@ export function App() {
             }}
             onProject={openProject}
             onAddProject={addProject}
+            onSwitched={readInfo}
             onPlan={(p, goal, test, setup, files) => {
               // A message in an open chat carries the conversation on, runs included.
               const chat = live && p.path === live.path ? live : null;
@@ -516,6 +538,7 @@ export function App() {
           busy={busy}
           branch={branch}
           applied={!!branch && applied.includes(branch)}
+          onUndo={branch && branch === undoable ? () => undo(branch) : undefined}
           info={info}
           files={files}
           onApply={applyBranch}
@@ -533,7 +556,7 @@ export function App() {
                 result={live.result}
                 busy={busy}
                 applied={applied}
-                onApply={applyBranch}
+                current={info?.branch ?? null}
                 onSession={setSession}
                 onAct={act}
               />

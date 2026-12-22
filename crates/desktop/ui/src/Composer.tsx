@@ -33,6 +33,7 @@ type Props = {
   onPermission: (level: Permission) => void;
   onProject: (path: string) => void;
   onAddProject: () => void;
+  onSwitched: () => void;
   onSkills: () => void;
   onPlan: (project: Project, goal: string, test: string, setup: string, files: string[]) => void;
 };
@@ -53,7 +54,12 @@ export function Composer(props: Props) {
   const { project, stages, statuses, busy, onStages, onError } = props;
   const [goal, setGoal] = useState("");
   const [files, setFiles] = useState<string[]>([]);
-  const [info, setInfo] = useState<{ branch: string | null; files: string[] }>({ branch: null, files: [] });
+  const [info, setInfo] = useState<{ branch: string | null; branches: string[]; files: string[] }>({
+    branch: null,
+    branches: [],
+    files: [],
+  });
+  const [switched, setSwitched] = useState(0);
   const [cursor, setCursor] = useState(0);
   const [picked, setPicked] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -72,8 +78,19 @@ export function Composer(props: Props) {
     api
       .projectInfo(project.path)
       .then(setInfo)
-      .catch(() => setInfo({ branch: null, files: [] }));
-  }, [project.path, busy]);
+      .catch(() => setInfo({ branch: null, branches: [], files: [] }));
+  }, [project.path, busy, switched]);
+
+  const switchTo = async (branch: string) => {
+    try {
+      await api.switchBranch(project.path, branch);
+      onError("");
+    } catch (e) {
+      onError(String(e));
+    }
+    setSwitched((n) => n + 1);
+    props.onSwitched();
+  };
 
   const attach = (paths: string[]) => setFiles((current) => [...new Set([...current, ...paths])]);
 
@@ -285,10 +302,28 @@ export function Composer(props: Props) {
         </Menu.Root>
         <span className="flex-1" />
         {info.branch && (
-          <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground" title="Current branch">
-            <GitBranch className="size-3.5 shrink-0" />
-            <span className="truncate">{info.branch}</span>
-          </span>
+          <Menu.Root>
+            <Menu.Trigger
+              render={<Button variant="muted" size="sm" className="min-w-0 shrink" title="Switch branch" disabled={busy} />}
+            >
+              <GitBranch />
+              <span className="max-w-48 truncate">{info.branch}</span>
+              <ChevronDown className="size-3!" />
+            </Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Positioner side="top" align="end" sideOffset={4} className="z-30">
+                <Menu.Popup className="max-h-72 min-w-56 overflow-y-auto rounded-xl border bg-popover p-1 shadow-xl outline-none">
+                  {info.branches.map((name) => (
+                    <Menu.Item key={name} className={ITEM} onClick={() => name !== info.branch && void switchTo(name)}>
+                      <GitBranch />
+                      <span className="flex-1 truncate">{name}</span>
+                      {name === info.branch && <Check />}
+                    </Menu.Item>
+                  ))}
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
         )}
       </div>
     </div>
