@@ -1,0 +1,9 @@
+[package]
+name = "planforge"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+planforge-core = { path = "../core" }
+anyhow.workspace = true
+clap = { version = "4", features = ["derive"] }

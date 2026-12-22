@@ -1,0 +1,30 @@
+# Project memory
+
+Read this first in every session. Record decisions and facts here, not session logs. Rules are in `CLAUDE.md`,
+phases in `docs/ROADMAP.md`.
+
+## Goal
+A desktop AI coding app. Claude plans, thinks and reviews on the owner's Claude subscription. OpenCode models write
+the code on the owner's OpenCode subscription. Each project has its own memory. SSH servers can act as remote sandboxes.
+
+## Decisions (2026-12-22)
+- Rust. Windows release first, other platforms later.
+- Claude and OpenCode only. No other providers.
+- Drive the installed CLIs with their own sign-in, as T3 Code does. No API keys for Claude.
+- Reuse T3 Code's UI ideas and standalone components (MIT) under our own branding.
+- Build the engine and CLI first, then the Tauri desktop app.
+- "PlanForge" is a working name.
+
+## Facts worth keeping
+- `claude -p` and the Agent SDK draw on the plan's normal limits when signed in with a plan. Anthropic announced and then
+  paused a change to this in June 2026, so check again before a release:
+  https://support.claude.com/en/articles/15036540
+- Before publishing the app, check Anthropic's rules on third-party apps and plan sign-in:
+  https://code.claude.com/docs/en/legal-and-compliance
+- Flags were checked against Claude Code 2.1.354 and OpenCode 1.19.6. OpenCode 2 is a separate package
+  (`@opencode/cli`) and is untested here.
+- T3 Code's web app is about 424,000 lines tied to its own server, so forking it does not fit a Rust backend.
+
+## Status
+- Built: engine and CLI. The loop passes tests with fake CLIs.
+- Not yet done: a run with real signed-in Claude and OpenCode, a run on Windows, the desktop UI, SSH remotes, sandboxing.

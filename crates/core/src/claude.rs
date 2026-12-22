@@ -1,0 +1,89 @@
+//! Claude Code as planner and reviewer, using the CLI's own sign-in.
+//!
+//! PlanForge never reads, stores or sends Claude credentials. It starts the
+//! unmodified `claude` program, which uses the login from `claude auth login`.
+use crate::process;
+use anyhow::{anyhow, bail, Context, Result};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+/// An API key in the environment would replace the subscription and bill the API.
+/// The session variables would make Claude join a parent Claude Code session.
+const REMOVED_ENV: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+];
+
+pub struct Claude {
+    pub binary: PathBuf,
+    pub model: Option<String>,
+    pub timeout: Duration,
+}
+
+impl Claude {
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(&self.binary);
+        for name in REMOVED_ENV {
+            cmd.env_remove(name);
+        }
+        cmd
+    }
+
+    pub fn signed_in(&self) -> Result<bool> {
+        let mut cmd = self.command();
+        cmd.args(["auth", "status", "--json"]);
+        let out = process::run(cmd, "", Duration::from_secs(30))?;
+        let status: Value = serde_json::from_str(&out.stdout)
+            .with_context(|| format!("unexpected `claude auth status` output: {}", out.stderr))?;
+        Ok(status["loggedIn"].as_bool().unwrap_or(false))
+    }
+
+    /// Asks a question about `dir` and returns an answer that matches `schema`.
+    /// Claude can only read here: writing is OpenCode's job.
+    pub fn ask<T: DeserializeOwned>(&self, dir: &Path, prompt: &str, schema: &Value) -> Result<T> {
+        let mut cmd = self.command();
+        cmd.current_dir(dir)
+            .args(["-p", "--output-format", "json"])
+            .args(["--tools", "Read,Glob,Grep"])
+            // A cloned repo's hooks and MCP servers must not run without the user's consent.
+            .args(["--setting-sources", "user", "--strict-mcp-config"])
+            .args(["--json-schema", &schema.to_string()]);
+        if let Some(model) = &self.model {
+            cmd.args(["--model", model]);
+        }
+        let out = process::run(cmd, prompt, self.timeout)?;
+        parse_answer(&out.stdout)
+            .with_context(|| format!("Claude failed. {}", process::tail(out.stderr.trim(), 2000)))
+    }
+}
+
+fn parse_answer<T: DeserializeOwned>(stdout: &str) -> Result<T> {
+    let result: Value = serde_json::from_str(stdout.trim()).context("Claude returned no JSON")?;
+    if result["is_error"].as_bool().unwrap_or(false) {
+        bail!("{}", result["result"].as_str().unwrap_or("unknown error"));
+    }
+    let answer = result
+        .get("structured_output")
+        .filter(|v| !v.is_null())
+        .ok_or_else(|| anyhow!("Claude did not return a structured answer"))?;
+    Ok(serde_json::from_value(answer.clone())?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_claude_errors_such_as_usage_limits() {
+        let text = r#"{"type":"result","is_error":true,"result":"usage limit reached"}"#;
+        let error = parse_answer::<Value>(text).unwrap_err().to_string();
+        assert_eq!(error, "usage limit reached");
+    }
+}
