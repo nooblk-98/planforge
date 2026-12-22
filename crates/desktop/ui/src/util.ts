@@ -27,3 +27,17 @@ export function useTheme() {
   }, [theme]);
   return [theme, setTheme] as const;
 }
+
+/** How long ago a run started, read from its branch name, `planforge/<milliseconds>`. */
+export const ago = (branch: string, now = Date.now()) => {
+  const started = Number(branch.split("/").pop());
+  if (!(started > 1e12)) return "";
+  const minutes = Math.max(0, Math.floor((now - started) / 60000));
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 1440)}d`;
+};
+
+/** The goal as a one-line title, without any change requested afterwards. */
+export const titleOf = (goal: string) => goal.split("\n")[0];

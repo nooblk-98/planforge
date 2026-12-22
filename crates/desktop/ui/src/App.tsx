@@ -1,10 +1,11 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderPlus, PanelRight } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { FileDiff, FolderPlus, PanelLeft, PanelRight } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStatuses } from "./agents";
 import { api, type PastRun, type Project, type Stage } from "./api";
 import { Composer } from "./Composer";
+import { parseDiff, totals } from "./diff";
 import { DiffPanel } from "./DiffPanel";
 import { Projects } from "./Projects";
 import { Search } from "./Search";
@@ -15,7 +16,7 @@ import { apply, freshSteps, settle, type RunEvent, type Steps } from "./steps";
 import { Live, Past } from "./Thread";
 import { Button, Dialog } from "./ui";
 import { useUpdate } from "./update";
-import { folderName, useTheme } from "./util";
+import { folderName, titleOf, useTheme } from "./util";
 
 type Page = "thread" | "projects" | "settings";
 
@@ -33,6 +34,7 @@ export function App() {
   const [search, setSearch] = useState(false);
   const [changes, setChanges] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const [sidebar, setSidebar] = useState(() => localStorage.getItem("sidebar") !== "hidden");
   const [toSetUp, setToSetUp] = useState<string | null>(null);
   const [theme, setTheme] = useTheme();
   const { statuses, refresh: refreshStatuses } = useStatuses();
@@ -86,6 +88,8 @@ export function App() {
     });
   };
 
+  useEffect(() => localStorage.setItem("sidebar", sidebar ? "shown" : "hidden"), [sidebar]);
+
   const openProject = (path: string) => {
     setSelected(path);
     setPast(null);
@@ -132,6 +136,7 @@ export function App() {
       const command = e.ctrlKey || e.metaKey;
       if (command && e.key === "k") setSearch(true);
       else if (command && e.key === "n") newRun();
+      else if (command && e.key === "b") setSidebar((shown) => !shown);
       else if (command && e.key === ",") openSettings();
       else if (e.key === "Escape" && page !== "thread") setPage("thread");
       else return;
@@ -145,12 +150,14 @@ export function App() {
   // The run on screen belongs to one project; "New" shows an empty thread instead.
   const live = !past && !composing && session?.path === selected ? session : null;
   const diff = live?.result?.diff;
+  const files = useMemo(() => (diff ? parseDiff(diff) : []), [diff]);
+  const sum = totals(files);
 
   return (
     <div className="flex h-screen overflow-hidden">
       {page === "settings" ? (
         <SettingsNav section={section} onSection={setSection} onBack={() => setPage("thread")} />
-      ) : (
+      ) : !sidebar ? null : (
         <Sidebar
           projects={projects}
           selected={selected}
@@ -175,7 +182,10 @@ export function App() {
       <main className="flex min-w-0 flex-1 flex-col">
         {page === "thread" && project && (
           <header className="flex h-13 shrink-0 items-center gap-3 border-b px-4">
-            <h2 className="m-0 truncate text-sm font-semibold">{past?.goal ?? live?.goal ?? "New run"}</h2>
+            <Button variant="muted" size="icon" title="Show or hide sidebar (Ctrl B)" onClick={() => setSidebar(!sidebar)}>
+              <PanelLeft />
+            </Button>
+            <h2 className="m-0 truncate text-sm font-semibold">{titleOf(past?.goal ?? live?.goal ?? "New run")}</h2>
             <span className="truncate rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground" title={project.path}>
               {folderName(project.path)}
             </span>
@@ -242,6 +252,14 @@ export function App() {
                   }}
                   onAct={act}
                   onChanges={() => setChanges(true)}
+                  onRevise={(feedback) =>
+                    startPlan(
+                      project,
+                      `${live.goal}\n\nChange requested to the plan "${live.plan?.summary}": ${feedback}`,
+                      project.test,
+                      project.setup,
+                    )
+                  }
                 />
               ) : (
                 <div className="m-auto text-center">
@@ -261,6 +279,20 @@ export function App() {
               Dismiss
             </Button>
           </div>
+        )}
+        {page === "thread" && project && files.length > 0 && !changes && (
+          <button
+            type="button"
+            onClick={() => setChanges(true)}
+            className="mx-auto mb-1.5 flex w-[min(46rem,calc(100%-2rem))] items-center gap-2 rounded-lg border bg-card px-3 py-1.5 text-xs hover:bg-accent"
+          >
+            <FileDiff className="size-3.5 text-muted-foreground" />
+            {files.length} {files.length === 1 ? "file" : "files"} changed
+            <span className="text-success tabular-nums">+{sum.added}</span>
+            <span className="text-error tabular-nums">-{sum.removed}</span>
+            <span className="flex-1" />
+            <span className="text-muted-foreground">Review changes</span>
+          </button>
         )}
         {page === "thread" && project && (
           <Composer

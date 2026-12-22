@@ -4,7 +4,7 @@ import type { PastRun, Project } from "./api";
 import type { Session } from "./session";
 import { cn, Dot } from "./ui";
 import type { Updater } from "./update";
-import { folderName } from "./util";
+import { ago, folderName, titleOf } from "./util";
 
 type Props = {
   projects: Project[];
@@ -74,7 +74,7 @@ export function Sidebar(props: Props) {
                 <div className="ml-3.5 flex flex-col gap-px border-l pl-1.5">
                   {session?.path === project.path && (
                     <Thread
-                      title={session.goal}
+                      title={titleOf(session.goal)}
                       tone={busy ? "running" : session.result ? "success" : "idle"}
                       active={props.page === "thread" && !past}
                       onClick={() => props.onRun(project.path, null)}
@@ -83,7 +83,8 @@ export function Sidebar(props: Props) {
                   {runs.map((run) => (
                     <Thread
                       key={run.branch}
-                      title={run.goal}
+                      title={titleOf(run.goal)}
+                      time={ago(run.branch)}
                       tone={run.outcome === "passed" ? "success" : "error"}
                       active={props.page === "thread" && past?.branch === run.branch}
                       onClick={() => props.onRun(project.path, run)}
@@ -113,7 +114,7 @@ export function Sidebar(props: Props) {
   );
 }
 
-function Thread(props: { title: string; tone: "success" | "error" | "running" | "idle"; active: boolean; onClick: () => void }) {
+function Thread(props: { title: string; time?: string; tone: "success" | "error" | "running" | "idle"; active: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -124,7 +125,8 @@ function Thread(props: { title: string; tone: "success" | "error" | "running" | 
       )}
     >
       <Dot tone={props.tone} />
-      <span className="truncate">{props.title}</span>
+      <span className="min-w-0 flex-1 truncate">{props.title}</span>
+      {props.time && <span className="text-[10px] text-muted-foreground tabular-nums">{props.time}</span>}
     </button>
   );
 }
