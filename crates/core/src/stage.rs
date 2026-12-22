@@ -60,8 +60,10 @@ const PLAN_PROMPT: &str = "Plan this change to the repository in the current dir
 First decide what the message is. A greeting, a question, a request to explain or look something up, or anything \
 else that needs no file to change is not a task: put your reply to the user in `answer`, in plain conversational \
 text, and leave `tasks` empty. Read only what the reply needs.\n\
-If the user asks to run, start, check or try the project, set `action` to `test`, leave `tasks` empty and say in \
-`answer`, in one sentence, that it is being run now: an agent that can run commands does that.\n\
+If the user asks to run, start, open or preview the app, set `action` to `run`, leave `tasks` empty and say in \
+`answer`, in one sentence, that the app is being started: PlanForge starts it itself, so never tell the user how \
+to run it. If they ask to test or check that it works, set `action` to `test` instead: an agent that can run \
+commands does that.\n\
 If the user asks to merge, apply or bring the last result into their folder, or to commit, set `action` to `apply` \
 or `commit`, leave `tasks` empty and say in `answer` what the button under your reply will do. Never plan git \
 commands as tasks.\n\

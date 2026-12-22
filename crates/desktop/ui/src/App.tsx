@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FolderPlus, PanelLeft, PanelRight } from "lucide-react";
+import { FolderPlus, PanelLeft, PanelRight, Play } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStatuses } from "./agents";
 import {
@@ -16,6 +16,7 @@ import {
 import { Composer } from "./Composer";
 import { parseDiff } from "./diff";
 import { DiffPanel } from "./DiffPanel";
+import { Preview, type App as Started } from "./Preview";
 import { Projects } from "./Projects";
 import { RunPanel } from "./RunPanel";
 import { Search } from "./Search";
@@ -54,6 +55,8 @@ export function App() {
   /** What the run on screen has changed so far. */
   const [changed, setChanged] = useState("");
   const [viewing, setViewing] = useState(0);
+  const [started, setStarted] = useState<Started | null>(null);
+  const [preview, setPreview] = useState(false);
   /** Files that differ in the folder from what Apply would write. */
   const [clash, setClash] = useState<{ branch: string; files: string[] } | null>(null);
   const [panel, setPanel] = useState(() => localStorage.getItem("panel") !== "hidden");
@@ -94,12 +97,33 @@ export function App() {
       );
     });
     const stopApprovals = listen<Approval>("approval", ({ payload }) => setApproval(payload));
+    const stopLines = listen<string>("app-line", ({ payload }) =>
+      setStarted((app) => app && { ...app, log: [...app.log, payload].slice(-300) }),
+    );
+    const stopUrls = listen<string>("app-url", ({ payload }) => setStarted((app) => app && { ...app, url: payload }));
     api.permission().then(setPermission, () => {});
     return () => {
       void stop.then((unlisten) => unlisten());
       void stopApprovals.then((unlisten) => unlisten());
+      void stopLines.then((unlisten) => unlisten());
+      void stopUrls.then((unlisten) => unlisten());
     };
   }, [refresh]);
+
+  /** Starts the project and shows it beside the chat. */
+  const startApp = async (path: string, command: string) => {
+    setPreview(true);
+    setChanges(false);
+    setStarted({ path, command, ran: null, url: null, log: [], running: true, copy: false, error: "", reload: 0 });
+    try {
+      const { command: ran, copy } = await api.runApp(path, command);
+      setStarted((app) => app && { ...app, ran, copy });
+    } catch (e) {
+      setStarted((app) => app && { ...app, running: false, error: String(e) });
+    }
+  };
+  const runCommandOf = (path: string) =>
+    started?.path === path ? started.command : (projects.find((p) => p.path === path)?.run ?? "");
 
   /** Runs one agent action. Only one at a time, and a failure marks the running stage. */
   const act = async (work: () => Promise<void>) => {
@@ -141,6 +165,7 @@ export function App() {
       tasks.current = plan.tasks.length;
       setSession({ ...asked, plan });
       // "Run it" needs no plan to approve, except when every step is to be asked about.
+      if (plan.action === "run" && permission !== "manual") await startApp(project.path, runCommandOf(project.path));
       if (plan.action === "test" && permission !== "manual") {
         setSession({ ...asked, plan, tried: await api.testProject() });
         return;
@@ -308,12 +333,24 @@ export function App() {
             </span>
             <span className="flex-1" />
             <Button
+              variant="ghost"
+              size="sm"
+              title="Start this project and see it here"
+              onClick={() => {
+                if (started?.path === project.path && started.running) setPreview(!preview);
+                else void startApp(project.path, runCommandOf(project.path));
+              }}
+            >
+              <Play /> Run app
+            </Button>
+            <Button
               variant="muted"
               size="icon"
               title="Show or hide the run panel"
               onClick={() => {
                 setChanges(false);
-                setPanel(changes || !panel);
+                setPreview(false);
+                setPanel(changes || preview || !panel);
               }}
             >
               <PanelRight />
@@ -372,6 +409,7 @@ export function App() {
                   onApply={applyBranch}
                   onCommit={() => commit(live.goal.length < 60 ? live.goal : "Update")}
                   onOpenFolder={openFolder}
+                  onRun={() => void startApp(project.path, runCommandOf(project.path))}
                   onSession={(next) => {
                     setSession(next);
                     if (!next) setComposing(true);
@@ -447,7 +485,21 @@ export function App() {
       {page === "thread" && project && changes && diff && (
         <DiffPanel key={viewing} diff={diff} first={viewing} onClose={() => setChanges(false)} />
       )}
-      {page === "thread" && project && panel && !(changes && diff) && (
+      {page === "thread" && project && preview && !(changes && diff) && started?.path === project.path && (
+        <Preview
+          app={started}
+          onCommand={(command) => setStarted({ ...started, command })}
+          onStart={() => void startApp(project.path, started.command)}
+          onStop={() => {
+            void api.stopApp();
+            setStarted({ ...started, running: false, url: null });
+          }}
+          onReload={() => setStarted({ ...started, reload: started.reload + 1 })}
+          onBrowser={(url) => void api.openApp(url).catch((e) => setError(String(e)))}
+          onClose={() => setPreview(false)}
+        />
+      )}
+      {page === "thread" && project && panel && !(changes && diff) && !(preview && started?.path === project.path) && (
         <RunPanel
           steps={live ? steps : null}
           stages={stages}

@@ -856,7 +856,7 @@ fn plan_schema() -> Value {
         "summary":{"type":"string"},
         "answer":{"type":"string"},
         "direct":{"type":"boolean"},
-        "action":{"type":"string","enum":["","apply","commit","test"]},
+        "action":{"type":"string","enum":["","apply","commit","test","run"]},
         "tasks":{"type":"array","items":{"type":"object","required":["title","instructions","acceptance"],
             "properties":{"title":{"type":"string"},"instructions":{"type":"string"},
                 "acceptance":{"type":"array","items":{"type":"string"}}}}}}})

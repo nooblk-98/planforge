@@ -13,7 +13,7 @@ use planforge_core::{
     pipeline::{Approval, Event, Finished, Pipeline, Plan},
     process,
     publish::{self, Draft, Published},
-    skills,
+    run, skills,
     stage::{Agents, Cli, Permission, Settings, Stage},
     update::Update,
     usage::Totals,
@@ -22,9 +22,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 const AGENT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
@@ -34,6 +34,9 @@ struct Project {
     /// What the user renamed it to. `None` shows the folder's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
+    /// How to start it, when the user had to say. `None` keeps what was saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    run: Option<String>,
     /// Both commands are typed by the user, never suggested by a model.
     #[serde(default)]
     test: String,
@@ -199,6 +202,7 @@ async fn plan(
         let project = Project {
             path,
             name: None,
+            run: None,
             test,
             setup,
         };
@@ -374,8 +378,10 @@ fn remember(project: &Project) -> Result<()> {
     match projects.iter_mut().find(|p| p.path == project.path) {
         Some(saved) => {
             let name = project.name.clone().or_else(|| saved.name.take());
+            let run = project.run.clone().or_else(|| saved.run.take());
             *saved = project.clone();
             saved.name = name;
+            saved.run = run;
         }
         None => projects.push(project.clone()),
     }
@@ -409,7 +415,7 @@ async fn projects() -> Result<Vec<Value>, String> {
             .map(|p| {
                 // A moved or deleted folder still shows, so it can be removed.
                 let runs = history(&p.path).unwrap_or_default();
-                Ok(json!({ "path": p.path, "name": p.name, "test": p.test, "setup": p.setup, "runs": runs }))
+                Ok(json!({ "path": p.path, "name": p.name, "run": p.run, "test": p.test, "setup": p.setup, "runs": runs }))
             })
             .collect()
     })
@@ -435,6 +441,7 @@ async fn add_project(path: PathBuf, set_up: bool) -> Result<PathBuf, String> {
             remember(&Project {
                 path: path.clone(),
                 name: None,
+                run: None,
                 test: String::new(),
                 setup: String::new(),
             })?;
@@ -450,6 +457,7 @@ async fn save_project(path: PathBuf, test: String, setup: String) -> Result<(), 
         remember(&Project {
             path,
             name: None,
+            run: None,
             test,
             setup,
         })
@@ -622,6 +630,61 @@ async fn set_rounds(rounds: u32) -> Result<(), String> {
     blocking(move || settings_change(|s| s.rounds = Some(rounds)).map(drop)).await
 }
 
+/// The project that was started and is still running.
+#[derive(Default)]
+struct Preview(Mutex<Option<run::Running>>);
+
+/// Starts the project so the window can show it. A run that is not applied yet is
+/// started from its own copy, so it can be seen first.
+#[tauri::command]
+async fn run_app(handle: AppHandle, path: PathBuf, command: String) -> Result<Value, String> {
+    let app = handle.state::<App>().0.clone();
+    blocking(move || {
+        let mut projects = load_projects()?;
+        let project = projects
+            .iter_mut()
+            .find(|p| p.path == path)
+            .context("That project is not in the list.")?;
+        project.run = Some(command.trim().to_owned());
+        save_projects(&projects)?;
+        // A step that is working holds the lock, and then the folder itself is run.
+        let copy = app.try_lock().ok().and_then(|current| {
+            let last = current.last.as_ref()?;
+            (last.path == path && last.worktree.is_dir()).then(|| last.worktree.clone())
+        });
+        let dir = copy.clone().unwrap_or(path);
+        let launch = run::detect(&dir, &command)?;
+        let preview = handle.state::<Preview>();
+        let mut running = preview.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *running = None;
+        let output = handle.clone();
+        *running = Some(run::start(&dir, &launch, move |said| {
+            let _ = match said {
+                run::Said::Line(line) => output.emit("app-line", line),
+                run::Said::Url(url) => output.emit("app-url", url),
+            };
+        })?);
+        Ok(json!({
+            "command": match launch {
+                run::Launch::Command(command) => Some(command),
+                run::Launch::Pages(_) => None,
+            },
+            "copy": copy.is_some(),
+        }))
+    })
+    .await
+}
+
+#[tauri::command]
+fn stop_app(preview: State<'_, Preview>) {
+    *preview.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+#[tauri::command]
+fn open_app(url: String) -> Result<(), String> {
+    run::open_in_browser(&url).map_err(|e| format!("{e:#}"))
+}
+
 fn stage_views() -> Result<Vec<Value>> {
     let data = memory::data_dir();
     let settings = Settings::load(&data)?;
@@ -740,6 +803,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
         .manage(Answer::default())
+        .manage(Preview::default())
         .invoke_handler(tauri::generate_handler![
             plan,
             execute,
@@ -780,7 +844,16 @@ fn main() {
             set_prompt,
             rounds,
             set_rounds,
+            run_app,
+            stop_app,
+            open_app,
         ])
-        .run(tauri::generate_context!())
-        .expect("the window could not open");
+        .build(tauri::generate_context!())
+        .expect("the window could not open")
+        .run(|handle, event| {
+            // A server the user started must not outlive the window.
+            if let tauri::RunEvent::Exit = event {
+                stop_app(handle.state::<Preview>());
+            }
+        });
 }

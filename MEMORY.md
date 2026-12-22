@@ -52,6 +52,9 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
   (`settings.prompts`); goal, diff and safety lines are appended by the engine (owner, 2026-12-22).
 - Publish means commit (merge into their folder), push, or pull request (owner).
 
+- "Run app" (owner, 2026-12-22, "like Claude desktop"): `run.rs` serves `index.html` or runs the `package.json`
+  script, shown in an iframe preview. Planner action `run` starts it; `test` has an agent check it.
+
 ## Facts worth keeping
 - `claude -p` and the Agent SDK draw on the plan's normal limits when signed in with a plan. Anthropic announced and then
   paused a change to this in June 2026, so check again before a release:

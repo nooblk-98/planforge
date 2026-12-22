@@ -12,7 +12,7 @@ use planforge_core::{
     opencode::OpenCode,
     pipeline::{Finished, Pipeline},
     publish::{self, Published},
-    skills,
+    run, skills,
     stage::{Agent, Agents, Cli, Permission, Settings, Stage},
     usage::Usage,
 };
@@ -269,6 +269,14 @@ fn main() -> Result<()> {
             let plan = plan?;
             if plan.tasks.is_empty() {
                 println!("\n{}", plan.answer);
+                if plan.action == "run" {
+                    let launch = run::detect(&pipeline.repo, "")?;
+                    let _running = run::start(&pipeline.repo, &launch, |said| match said {
+                        run::Said::Line(line) => println!("{line}"),
+                        run::Said::Url(url) => println!("\nOpen {url}"),
+                    })?;
+                    confirm("Running. Press Enter to stop it.")?;
+                }
                 if plan.action == "test" {
                     let tried = pipeline.check_app(&goal);
                     board.stop(tried.is_ok());

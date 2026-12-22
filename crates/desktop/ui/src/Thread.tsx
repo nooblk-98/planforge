@@ -9,6 +9,7 @@ import {
   GitCommitHorizontal,
   GitPullRequest,
   Lightbulb,
+  Play,
   ScanSearch,
   Sparkles,
   Wrench,
@@ -224,6 +225,8 @@ type LiveProps = {
   onApply: (branch: string) => void;
   onCommit: () => void;
   onOpenFolder: () => void;
+  /** Start the project and show it. */
+  onRun: () => void;
   onSession: (session: Session | null) => void;
   onAct: (work: () => Promise<void>) => Promise<void>;
   onChanges: () => void;
@@ -232,7 +235,7 @@ type LiveProps = {
   onAnswer: (approve: boolean) => void;
 };
 
-export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFolder, onSession, onAct, onChanges, onRevise, approval, onAnswer }: LiveProps) {
+export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFolder, onRun, onSession, onAct, onChanges, onRevise, approval, onAnswer }: LiveProps) {
   const { plan, result, draft, published } = session;
   const [saved, setSaved] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -254,6 +257,11 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
               {branch ? "Already applied to your folder." : "There is no run waiting to be applied in this chat."}
             </p>
           ))}
+        {plan.action === "run" && (
+          <Button variant="primary" className="self-start" onClick={onRun}>
+            <Play /> Run app
+          </Button>
+        )}
         {session.tried && <Tested tried={session.tried} />}
         {plan.action === "test" && !session.tried && (
           <Button
@@ -367,6 +375,9 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
                   Apply to my folder
                 </Button>
               )}
+              <Button onClick={onRun}>
+                <Play /> Run app
+              </Button>
               <Button onClick={onChanges}>See changes</Button>
               <Button variant="ghost" onClick={onOpenFolder}>
                 Open folder

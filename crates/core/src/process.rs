@@ -145,20 +145,20 @@ fn stop_leftovers(_group: u32) {
 }
 
 #[cfg(windows)]
-fn own_group(cmd: &mut Command) {
+pub(crate) fn own_group(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
 #[cfg(unix)]
-fn own_group(cmd: &mut Command) {
+pub(crate) fn own_group(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
 }
 
 /// Agents start shells and dev servers, so killing only the parent would leak them.
-fn kill_tree(child: &mut Child) {
+pub(crate) fn kill_tree(child: &mut Child) {
     let pid = child.id();
     #[cfg(windows)]
     {

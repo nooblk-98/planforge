@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.0
+- "Run app": starts your project and shows it in a preview beside the chat, with its log, Stop, Reload and Open in
+  browser. Type "run app" or press the button. Web pages are served by PlanForge; projects with a `package.json`
+  run their `dev` or `start` script; for anything else, type the run command once.
+
 ## 0.11.0
 - Ask it to run or check the project and it does, with the Test stage's agent, and reports what works.
 - Review and Test send work back until it passes, up to the limit you set in Settings (3 by default).

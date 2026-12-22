@@ -52,7 +52,7 @@ export type ProjectInfo = {
   changes: number;
 };
 
-export type Project = { path: string; name?: string | null; test: string; setup: string; runs: PastRun[] };
+export type Project = { path: string; name?: string | null; run?: string | null; test: string; setup: string; runs: PastRun[] };
 
 export type Result = {
   branch: string;
@@ -117,5 +117,10 @@ export const api = {
   setPrompt: (stage: StageName, prompt: string | null) => invoke<Stage[]>("set_prompt", { stage, prompt }),
   rounds: () => invoke<number>("rounds"),
   setRounds: (rounds: number) => invoke<void>("set_rounds", { rounds }),
+  /** `command` is what ran; null when PlanForge serves the pages itself. */
+  runApp: (path: string, command: string) =>
+    invoke<{ command: string | null; copy: boolean }>("run_app", { path, command }),
+  stopApp: () => invoke<void>("stop_app"),
+  openApp: (url: string) => invoke<void>("open_app", { url }),
   version: () => invoke<string>("app_version"),
 };

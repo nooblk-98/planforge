@@ -59,6 +59,9 @@ outcome. The dollar figures are the CLIs' estimates, not a subscription bill.
 Right-click a project or chat to rename or remove it. "Run the project" in the chat runs it with the Test stage's
 agent. "Settings", then "Agents", edits what each stage is told to do.
 
+"Run app" starts the project and shows it beside the chat. A folder with an `index.html` is served on your computer
+only. A `package.json` script runs through `npm`. Otherwise type the run command. A model never supplies it.
+
 ## The five stages
 
 A run shows one line per stage with a spinner, then a tick or a cross and the time it took.
