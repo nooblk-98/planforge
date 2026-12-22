@@ -14,7 +14,14 @@ export type Stage = {
   skills: string[];
 };
 export type Task = { title: string; instructions: string; acceptance: string[] };
-export type Plan = { summary: string; tasks: Task[]; answer: string };
+export type Plan = {
+  summary: string;
+  tasks: Task[];
+  answer: string;
+  direct?: boolean;
+  /** "apply" or "commit": something the user can do to their folder with one click. */
+  action?: string;
+};
 export type Turn = { message: string; reply: string };
 export type Draft = { title: string; body: string };
 export type Permission = "manual" | "auto" | "uninterrupted";
@@ -29,6 +36,15 @@ export type PastRun = {
   error?: string | null;
   seconds?: number;
   tasks?: { title: string; passed: boolean; attempts: number; rejections: string[] }[];
+};
+
+export type ProjectInfo = {
+  branch: string | null;
+  files: string[];
+  /** A folder without git of its own. */
+  plain: boolean;
+  /** Uncommitted changes in the user's own repository. */
+  changes: number;
 };
 
 export type Project = { path: string; test: string; setup: string; runs: PastRun[] };
@@ -53,9 +69,11 @@ export type Model = { id: string; name: string; detail: string; efforts: string[
 export type Update = { version: string; changelog: string };
 
 export const api = {
-  plan: (path: string, goal: string, test: string, setup: string, history: Turn[], files: string[]) =>
-    invoke<Plan>("plan", { path, goal, test, setup, history, files }),
-  projectInfo: (path: string) => invoke<{ branch: string | null; files: string[] }>("project_info", { path }),
+  plan: (path: string, goal: string, test: string, setup: string, history: Turn[], files: string[], followUp: boolean) =>
+    invoke<Plan>("plan", { path, goal, test, setup, history, files, followUp }),
+  projectInfo: (path: string) => invoke<ProjectInfo>("project_info", { path }),
+  applyRun: (path: string, branch: string) => invoke<void>("apply_run", { path, branch }),
+  commitFolder: (path: string, message: string) => invoke<void>("commit_folder", { path, message }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   execute: () => invoke<Result>("execute"),
   draft: () => invoke<Draft>("draft"),

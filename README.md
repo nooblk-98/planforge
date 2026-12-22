@@ -24,9 +24,13 @@ Or, with Rust installed, build it from this folder:
 
 ## Use the desktop app
 
-Add any folder with code. If it has no git history, PlanForge asks, then runs `git init` and saves a first commit on
-your computer, so each run can work on a copy. Describe a change, approve the plan, watch the four stages, read the
-changes and publish if you want.
+Add any folder with code. It does not need git: for a folder without it, PlanForge keeps the history it needs in its
+own data folder. Describe a change, approve the plan and watch every file read, command and edit as it happens. Each
+run works on a copy. "Apply to my folder" merges the result into your project, and the next message in the chat builds
+on it either way. The panel on the right shows the four stages and has Merge and Commit buttons.
+
+The planner decides how much a message needs. It answers a question itself, makes a small edit without a separate
+review, offers a button when you ask to merge or commit, and hands anything larger to the coding and review stages.
 
 "Settings" shows whether each subscription is signed in, and sets each stage's agent, model and skills. The model list
 comes from your installed Claude Code, OpenCode or Codex. Ctrl K searches projects and past runs, Ctrl N starts a new
@@ -65,7 +69,7 @@ A run shows one line per stage with a spinner, then a tick or a cross and the ti
 
 After a passing run, if the repository has an `origin` remote, PlanForge asks before it writes the pull request, and
 asks again before it pushes the run's branch. It opens the pull request with the GitHub CLI (`gh`) if you have it.
-It never merges.
+It merges only when you press Apply or confirm it.
 
 ### Another CLI for a stage
 

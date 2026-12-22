@@ -20,13 +20,14 @@ Claude, OpenCode and Codex can each run any stage. All run as the user's install
 - Send prompts through stdin, never as arguments. Windows limits command lines.
 - Plan, review and publish are read-only on every CLI: Claude gets read-only tools plus `Skill`, Codex runs with
   `--sandbox read-only`, OpenCode with an agent that denies everything but reading and without the project's config.
-  Only the work agent edits files, and it may never commit or push.
+  Only the coding agent (the planner itself for a small change) edits files, and it may never commit or push.
 - The test command comes from the user, never from a model.
 - Every release needs a `CHANGELOG.md` section: the app shows it before updating.
 - The updater downloads only this repository's release files, checks their SHA-256 and runs only on the user's click.
 - Save a lesson only after the user approves it.
-- Each run stays on its own branch and worktree. Never merge for the user. Push only the run's branch, only after
-  the user says yes in the publish stage.
+- Each run stays on its own branch and worktree. Merge into or commit in the user's folder only on their click or
+  yes. Push only the run's branch, only after the user says yes in the publish stage.
+- A folder without git stays without it: its history lives in `<data>/folders/` (`git.rs`).
 - Windows is the release target. Keep platform code behind `cfg` in `process.rs` and `locate.rs`.
 
 ## Before finishing a change

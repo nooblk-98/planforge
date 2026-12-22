@@ -1,6 +1,7 @@
 //! OpenAI's Codex CLI, using the login from `codex login`. It can run any stage.
 use crate::{
     account::{sorted_efforts, Model},
+    activity::Activity,
     process,
     stage::Agent,
     usage::Usage,
@@ -97,6 +98,7 @@ impl Codex {
         prompt: &str,
         schema: &Value,
         usage: &mut Usage,
+        say: &dyn Fn(String),
     ) -> Result<String> {
         let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
         let file = std::env::temp_dir().join(format!("planforge-{}-{id}.json", std::process::id()));
@@ -106,7 +108,7 @@ impl Codex {
         cmd.args(["exec", "--sandbox", "read-only", "--ignore-user-config"])
             .arg("--output-schema")
             .arg(&file);
-        let answer = self.run(cmd, dir, agent, prompt, usage);
+        let answer = self.run(cmd, dir, agent, prompt, usage, say);
         let _ = fs::remove_file(&file);
         answer
     }
@@ -118,10 +120,11 @@ impl Codex {
         agent: &Agent,
         prompt: &str,
         usage: &mut Usage,
+        say: &dyn Fn(String),
     ) -> Result<String> {
         let mut cmd = self.command();
         cmd.args(["exec", "--sandbox", "workspace-write"]);
-        self.run(cmd, dir, agent, prompt, usage)
+        self.run(cmd, dir, agent, prompt, usage, say)
     }
 
     fn run(
@@ -131,6 +134,7 @@ impl Codex {
         agent: &Agent,
         prompt: &str,
         usage: &mut Usage,
+        say: &dyn Fn(String),
     ) -> Result<String> {
         cmd.current_dir(dir)
             .args(["--json", "--ephemeral", "--color", "never"]);
@@ -143,7 +147,10 @@ impl Codex {
         // `-` reads the prompt from stdin.
         cmd.arg("-");
         usage.calls += 1;
-        let out = process::run(cmd, prompt, self.timeout)?;
+        let mut activity = Activity::new(dir);
+        let out = process::watch(cmd, prompt, self.timeout, &mut |line| {
+            activity.codex(line).into_iter().for_each(say)
+        })?;
         let (text, error) = parse_events(&out.stdout, usage);
         if !out.success || text.is_none() {
             let why = error.unwrap_or_else(|| process::tail(out.stderr.trim(), 2000));

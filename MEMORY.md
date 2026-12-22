@@ -24,7 +24,13 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - The owner wants both a CLI and a desktop GUI, in the manner of T3 Code (2026-12-22). The UI follows
   T3 Code's color tokens, layout and settings (Tailwind, Base UI, lucide); no T3 files are copied, because its screens
   depend on its own server. The owner said on 2026-12-22 that reusing its UI is fine, with the MIT notice.
-- Any folder can be a project: the app asks, then runs `git init` with a first commit.
+- Any folder can be a project, without git (owner, 2026-12-22): plain folders get a git directory in
+  `<data>/folders/`, used through `GIT_DIR`. Nothing is written into the folder.
+- Apply and Commit act on the user's folder, only on their click (owner asked for both buttons).
+- The planner picks per message: answer, small edit by itself (`direct`, no review), `action` apply or commit, or
+  full hand-off. The owner rejected a manual simple/agentic toggle.
+- Follow-ups stay in one chat; until applied, the next run starts from the previous run's worktree.
+- The activity feed reads `stream-json` (Claude), `--json` (Codex) and `--format json` (OpenCode) in `activity.rs`.
 - Model lists come from the CLIs: Claude's `initialize` control request (spends nothing), `opencode models`,
   `codex debug models`. Sign-in comes from each CLI's own status command.
 

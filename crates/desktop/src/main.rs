@@ -45,11 +45,28 @@ struct Run {
     plan: Plan,
     finished: Option<Finished>,
     usage: Totals,
+    /// Set when this follows up on a run whose changes are not in the folder yet.
+    from: Option<Last>,
+}
+
+/// The newest finished run, which a follow-up message builds on until it is applied.
+#[derive(Clone)]
+struct Last {
+    path: PathBuf,
+    worktree: PathBuf,
+    branch: String,
+    base_branch: Option<String>,
 }
 
 /// One agent action at a time: a command holds this lock for as long as it works.
 #[derive(Default)]
-struct App(Arc<Mutex<Option<Run>>>);
+struct App(Arc<Mutex<Current>>);
+
+#[derive(Default)]
+struct Current {
+    run: Option<Run>,
+    last: Option<Last>,
+}
 
 /// Where a run waiting for approval hears the user's answer.
 #[derive(Default, Clone)]
@@ -111,7 +128,7 @@ async fn blocking<T: Send + 'static>(
 /// Like `blocking`, with the current run. Refuses while another action is working.
 async fn with_run<T: Send + 'static>(
     app: &App,
-    work: impl FnOnce(&mut Option<Run>) -> Result<T> + Send + 'static,
+    work: impl FnOnce(&mut Current) -> Result<T> + Send + 'static,
 ) -> Result<T, String> {
     let run = app.0.clone();
     blocking(move || {
@@ -129,11 +146,14 @@ async fn with_run<T: Send + 'static>(
 fn with_pipeline<T>(
     handle: &AppHandle,
     project: &Project,
+    from: Option<&Last>,
     usage: &mut Totals,
     work: impl FnOnce(&Pipeline) -> Result<T>,
 ) -> Result<T> {
-    let repo = git::usable(&project.path)?
-        .context("This folder has no git history. Remove the project and add it again.")?;
+    if git::usable(&project.path)?.is_none() && git::is_unborn(&project.path) {
+        bail!("This repository has no commit yet. Remove the project and add it again.");
+    }
+    let repo = git::prepare(&project.path)?;
     let data = memory::data_dir();
     let memory = Memory::open(&data, &repo)?;
     let command = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_owned());
@@ -144,7 +164,8 @@ fn with_pipeline<T>(
     let pipeline = Pipeline {
         clis: Clis::connect(&agents, AGENT_TIMEOUT)?,
         agents,
-        repo,
+        // A follow-up starts where the last run ended.
+        repo: from.map_or(repo, |last| last.worktree.clone()),
         data,
         memory: &memory,
         setup_command: command(&project.setup),
@@ -169,24 +190,36 @@ async fn plan(
     setup: String,
     history: Vec<Turn>,
     files: Vec<PathBuf>,
+    follow_up: bool,
 ) -> Result<Plan, String> {
-    with_run(&app, move |slot| {
+    with_run(&app, move |current| {
         let project = Project { path, test, setup };
         remember(&project)?;
-        *slot = None;
+        current.run = None;
+        let from = current
+            .last
+            .clone()
+            .filter(|last| follow_up && last.path == project.path && last.worktree.is_dir());
         let mut usage = Totals::default();
-        let context = context::build(&history, &files)?;
-        let plan = with_pipeline(&handle, &project, &mut usage, |p| {
+        let mut context = context::build(&history, &files)?;
+        if let Some(last) = &from {
+            context += &format!(
+                "The changes of the last run are on branch {} and are not in the user's folder yet.\n\n",
+                last.branch
+            );
+        }
+        let plan = with_pipeline(&handle, &project, from.as_ref(), &mut usage, |p| {
             p.plan_with(&goal, &context)
         })?;
         // An answer leaves nothing to run.
         if !plan.tasks.is_empty() {
-            *slot = Some(Run {
+            current.run = Some(Run {
                 project,
                 goal,
                 plan: plan.clone(),
                 finished: None,
                 usage,
+                from,
             });
         }
         Ok(plan)
@@ -202,16 +235,30 @@ async fn execute(
     answer: State<'_, Answer>,
 ) -> Result<Value, String> {
     let answer = answer.inner().clone();
-    with_run(&app, move |slot| {
-        let run = slot.as_mut().context("Plan something first.")?;
+    with_run(&app, move |current| {
+        let run = current.run.as_mut().context("Plan something first.")?;
         if run.finished.is_some() {
             bail!("This plan already ran.");
         }
         let manual = Settings::load(&memory::data_dir())?.permission == Permission::Manual;
         let approve = |approval: Approval| !manual || ask_user(&handle, &answer, approval);
-        let done = with_pipeline(&handle, &run.project, &mut run.usage, |p| {
-            p.execute_with(&run.goal, &run.plan, &approve)
-        })?;
+        let mut done = with_pipeline(
+            &handle,
+            &run.project,
+            run.from.as_ref(),
+            &mut run.usage,
+            |p| p.execute_with(&run.goal, &run.plan, &approve),
+        )?;
+        // A pull request still goes against the branch the first run started from.
+        if let Some(from) = &run.from {
+            done.base_branch.clone_from(&from.base_branch);
+        }
+        current.last = Some(Last {
+            path: run.project.path.clone(),
+            worktree: done.worktree.clone(),
+            branch: done.branch.clone(),
+            base_branch: done.base_branch.clone(),
+        });
         let view = json!({
             "branch": done.branch,
             "worktree": done.worktree,
@@ -228,10 +275,10 @@ async fn execute(
 
 #[tauri::command]
 async fn draft(handle: AppHandle, app: State<'_, App>) -> Result<Draft, String> {
-    with_run(&app, move |slot| {
-        let run = slot.as_mut().context("There is no finished run.")?;
+    with_run(&app, move |current| {
+        let run = current.run.as_mut().context("There is no finished run.")?;
         let done = run.finished.as_ref().context("The run has not finished.")?;
-        with_pipeline(&handle, &run.project, &mut run.usage, |p| {
+        with_pipeline(&handle, &run.project, None, &mut run.usage, |p| {
             p.draft(&run.goal, done)
         })
     })
@@ -241,8 +288,8 @@ async fn draft(handle: AppHandle, app: State<'_, App>) -> Result<Draft, String> 
 /// The user pressed the button that says it pushes. Nothing here merges.
 #[tauri::command]
 async fn publish_run(app: State<'_, App>, draft: Draft) -> Result<Value, String> {
-    with_run(&app, move |slot| {
-        let run = slot.as_ref().context("There is no finished run.")?;
+    with_run(&app, move |current| {
+        let run = current.run.as_ref().context("There is no finished run.")?;
         let done = run.finished.as_ref().context("The run has not finished.")?;
         let repo = git::root(&run.project.path)?;
         let base = done.base_branch.as_deref();
@@ -252,6 +299,26 @@ async fn publish_run(app: State<'_, App>, draft: Draft) -> Result<Value, String>
         })
     })
     .await
+}
+
+/// The user pressed Apply: merges a run's changes into their folder.
+#[tauri::command]
+async fn apply_run(app: State<'_, App>, path: PathBuf, branch: String) -> Result<(), String> {
+    with_run(&app, move |current| {
+        git::apply(&git::root(&path)?, &branch)?;
+        // The folder now has it, so the next message starts from the folder.
+        if current.last.as_ref().is_some_and(|l| l.branch == branch) {
+            current.last = None;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// The user pressed Commit: commits what has changed in their folder.
+#[tauri::command]
+async fn commit_folder(app: State<'_, App>, path: PathBuf, message: String) -> Result<(), String> {
+    with_run(&app, move |_| git::commit_all(&git::root(&path)?, &message)).await
 }
 
 /// Saves a lesson the user approved.
@@ -323,21 +390,21 @@ async fn projects() -> Result<Vec<Value>, String> {
     .await
 }
 
-/// Whether the folder needs `git init` and a first commit before it can be used.
+/// Whether adding the folder would make the first commit in the user's own repository.
 #[tauri::command]
 async fn needs_setup(path: PathBuf) -> Result<bool, String> {
-    blocking(move || Ok(git::usable(&path)?.is_none())).await
+    blocking(move || Ok(git::usable(&path)?.is_none() && git::is_unborn(&path))).await
 }
 
-/// `set_up` is the user's yes to creating a git repository in a plain folder.
+/// A folder without git stays without it. `set_up` is the user's yes to a first commit
+/// in a repository of their own that has none.
 #[tauri::command]
 async fn add_project(path: PathBuf, set_up: bool) -> Result<PathBuf, String> {
     blocking(move || {
-        let path = if set_up {
-            git::prepare(&path)?
-        } else {
-            git::usable(&path)?.context("This folder needs git set up first.")?
-        };
+        if !set_up && git::usable(&path)?.is_none() && git::is_unborn(&path) {
+            bail!("This repository has no commit yet.");
+        }
+        let path = git::prepare(&path)?;
         if !load_projects()?.iter().any(|p| p.path == path) {
             remember(&Project {
                 path: path.clone(),
@@ -368,7 +435,19 @@ async fn project_memory(path: PathBuf) -> Result<Value, String> {
 #[tauri::command]
 async fn project_info(path: PathBuf) -> Result<Value, String> {
     blocking(move || {
-        Ok(json!({ "branch": git::current_branch(&path)?, "files": git::files(&path)? }))
+        let plain = git::is_plain(&path);
+        // A folder without git has no branch worth naming.
+        let branch = if plain {
+            None
+        } else {
+            git::current_branch(&path)?
+        };
+        Ok(json!({
+            "branch": branch,
+            "files": git::files(&path)?,
+            "plain": plain,
+            "changes": if plain { 0 } else { git::changes(&path)?.lines().count() },
+        }))
     })
     .await
 }
@@ -523,6 +602,8 @@ fn main() {
             permission,
             set_permission,
             draft,
+            apply_run,
+            commit_folder,
             publish_run,
             remember_lesson,
             projects,

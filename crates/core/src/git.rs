@@ -1,17 +1,48 @@
 //! Each run works on its own branch in its own worktree, away from the user's files.
-use crate::{locate, process};
+use crate::{locate, memory, process};
 use anyhow::{bail, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+/// Where the history of a folder without git is kept: in PlanForge's own data, so
+/// nothing is added to the folder itself.
+fn shadow_path(dir: &Path) -> PathBuf {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    memory::data_dir()
+        .join("folders")
+        .join(format!("{}.git", memory::project_key(&dir)))
+}
+
+fn shadow_of(dir: &Path) -> Option<PathBuf> {
+    if dir.join(".git").exists() {
+        return None;
+    }
+    let shadow = shadow_path(dir);
+    shadow.join("HEAD").is_file().then_some(shadow)
+}
+
+/// A folder the user never set up git in. PlanForge tracks it from outside.
+pub fn is_plain(dir: &Path) -> bool {
+    shadow_of(dir).is_some()
+}
+
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut cmd = Command::new("git");
     // A password prompt would wait unseen until the time limit.
     cmd.current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
         .args(args);
+    if let Some(shadow) = shadow_of(dir) {
+        cmd.env("GIT_DIR", shadow);
+        // A new worktree has its own folder, so this one must not be passed on to it.
+        if args.first() != Some(&"worktree") {
+            cmd.env("GIT_WORK_TREE", dir);
+        }
+    }
     let out = process::run(cmd, "", Duration::from_secs(120))?;
     if !out.success {
         let verb = args
@@ -61,8 +92,8 @@ const IGNORE: &str =
     "# Added by PlanForge\n.env\n.env.*\n*.pem\n*.key\nnode_modules/\ntarget/\ndist/\nbuild/\n\
 .venv/\nvenv/\n__pycache__/\n";
 
-/// The repository to use for the folder the user chose, or `None` when the folder first
-/// needs one of its own. Errors for a folder that must never be a project.
+/// The repository to use for the folder the user chose, or `None` when it has to be
+/// set up first with `prepare`. Errors for a folder that must never be a project.
 pub fn usable(dir: &Path) -> Result<Option<PathBuf>> {
     if locate::off_limits(dir) {
         bail!(
@@ -70,49 +101,65 @@ pub fn usable(dir: &Path) -> Result<Option<PathBuf>> {
              system folder. Make a folder for the project and choose that."
         );
     }
-    let Ok(found) = root(dir) else {
-        return Ok(None);
-    };
-    let chosen = found.canonicalize()? == dir.canonicalize()?;
+    let has_commit = |d: &Path| git(d, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok();
+    if dir.join(".git").exists() || shadow_of(dir).is_some() {
+        return has_commit(dir).then(|| root(dir)).transpose();
+    }
     // A repository higher up counts only when it is a real project: never Documents or
     // the home folder, and not one that has no commit yet.
-    let real = git(&found, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok()
-        && (chosen || !locate::off_limits(&found));
-    Ok(real.then_some(found))
+    Ok(root(dir)
+        .ok()
+        .filter(|found| !locate::off_limits(found) && has_commit(found)))
+}
+
+/// Whether the user's own repository has no commit yet, so setting it up makes one.
+pub fn is_unborn(dir: &Path) -> bool {
+    dir.join(".git").exists() && git(dir, &["rev-parse", "--verify", "-q", "HEAD"]).is_err()
 }
 
 const MAX_FILES: usize = 5_000;
 const MAX_BYTES: u64 = 500_000_000;
 
-/// Makes a folder ready: `git init` and a first commit of its own files, so each run can
-/// work on its own copy. Returns the repository's root. Call only after the user agrees.
-/// Nothing outside the chosen folder is touched, and a failure leaves no trace.
+/// Makes a folder ready, so each run can work on its own copy, and returns the root to
+/// use. A folder without git stays that way: its history is kept in PlanForge's data.
+/// Nothing outside the chosen folder is read, and a failure leaves no trace.
 pub fn prepare(dir: &Path) -> Result<PathBuf> {
     if let Some(found) = usable(dir)? {
         return Ok(found);
     }
-    let new_repo = !dir.join(".git").exists();
-    let ignore = dir.join(".gitignore");
-    let new_ignore = !ignore.exists();
-    let result = first_commit(dir);
-    if result.is_err() {
-        if new_repo {
-            let _ = fs::remove_dir_all(dir.join(".git"));
-        }
-        if new_ignore {
-            let _ = fs::remove_file(ignore);
-        }
+    let own = dir.join(".git").exists();
+    let shadow = shadow_path(dir);
+    let result = first_commit(dir, (!own).then_some(shadow.as_path()));
+    if result.is_err() && !own {
+        let _ = fs::remove_dir_all(&shadow);
     }
     result
 }
 
-fn first_commit(dir: &Path) -> Result<PathBuf> {
-    git(dir, &["init", "-q"])?;
-    let ignore = dir.join(".gitignore");
-    if !ignore.exists() {
-        fs::write(ignore, IGNORE)?;
+fn first_commit(dir: &Path, shadow: Option<&Path>) -> Result<PathBuf> {
+    if let Some(shadow) = shadow {
+        // Left over from an attempt that did not finish.
+        let _ = fs::remove_dir_all(shadow);
+        fs::create_dir_all(shadow)?;
+        git(shadow, &["init", "-q", "--bare"])?;
+        git(shadow, &["config", "core.bare", "false"])?;
+        // Files go in and come back byte for byte.
+        git(shadow, &["config", "core.autocrlf", "false"])?;
+        fs::create_dir_all(shadow.join("info"))?;
+        fs::write(shadow.join("info").join("exclude"), IGNORE)?;
     }
-    // What `add` would take, checked before it copies anything into the repository.
+    check_size(dir)?;
+    set_identity(dir)?;
+    git(dir, &["-c", "core.safecrlf=false", "add", "-A"])?;
+    git(
+        dir,
+        &["commit", "-q", "--allow-empty", "-m", "Start of project"],
+    )?;
+    root(dir)
+}
+
+/// Checks what `add` would take, before it copies anything into the repository.
+fn check_size(dir: &Path) -> Result<()> {
     let list = git(dir, &["ls-files", "-z", "--others", "--exclude-standard"])?;
     let files: Vec<&str> = list.split_terminator('\0').collect();
     let bytes: u64 = files
@@ -122,13 +169,17 @@ fn first_commit(dir: &Path) -> Result<PathBuf> {
         .sum();
     if files.len() > MAX_FILES || bytes > MAX_BYTES {
         bail!(
-            "this folder is too large to set up: {} files, {} MB. Choose the project's own folder, \
-             or add a .gitignore for what is not source code.",
+            "this folder is too large to work in: {} new files, {} MB. Choose the project's own \
+             folder, or add a .gitignore for what is not source code.",
             files.len(),
             bytes / 1_000_000
         );
     }
-    // Commits need a name. Set one for this repository only, when the user has none.
+    Ok(())
+}
+
+/// Commits need a name. Set one for this repository only, when the user has none.
+fn set_identity(dir: &Path) -> Result<()> {
     for (key, value) in [
         ("user.name", "PlanForge"),
         ("user.email", "planforge@localhost"),
@@ -137,12 +188,45 @@ fn first_commit(dir: &Path) -> Result<PathBuf> {
             git(dir, &["config", key, value])?;
         }
     }
-    git(dir, &["-c", "core.safecrlf=false", "add", "-A"])?;
-    git(
-        dir,
-        &["commit", "-q", "--allow-empty", "-m", "Start of project"],
-    )?;
-    root(dir)
+    Ok(())
+}
+
+/// For a folder without git, records it as it is now, so a run starts from it and a
+/// merge has something to merge into. A repository of the user's own is left alone.
+pub fn snapshot(repo: &Path) -> Result<()> {
+    if !is_plain(repo) || changes(repo)?.is_empty() {
+        return Ok(());
+    }
+    check_size(repo)?;
+    commit_all(repo, "Your changes")
+}
+
+/// Commits everything changed in the folder. Only on the user's click.
+pub fn commit_all(repo: &Path, message: &str) -> Result<()> {
+    if changes(repo)?.is_empty() {
+        bail!("there is nothing to commit");
+    }
+    set_identity(repo)?;
+    git(repo, &["-c", "core.safecrlf=false", "add", "-A"])?;
+    commit(repo, message)
+}
+
+/// Merges a run's branch into the folder. Only on the user's click.
+pub fn apply(repo: &Path, branch: &str) -> Result<()> {
+    if !branch.starts_with("planforge/") {
+        bail!("only a PlanForge run can be applied");
+    }
+    snapshot(repo)?;
+    set_identity(repo)?;
+    if let Err(error) = git(repo, &["merge", "--no-edit", branch]) {
+        // Leaves the folder as it was.
+        let _ = git(repo, &["merge", "--abort"]);
+        bail!(
+            "Could not apply the changes, and your folder is unchanged. If you edited the same files, \
+             commit or undo your edits first. ({error})"
+        );
+    }
+    Ok(())
 }
 
 /// One line per changed or new file, ignored files left out.

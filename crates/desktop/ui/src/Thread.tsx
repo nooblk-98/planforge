@@ -14,14 +14,14 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api, CLI_NAMES, type Approval, type PastRun, type Plan, type Stage, type Turn } from "./api";
 import type { Session } from "./session";
-import { STAGES, TITLES, type Steps } from "./steps";
+import { STAGES, TITLES, type Line, type Steps } from "./steps";
 import { Button, cn, CopyButton, Dot, Input, Spinner } from "./ui";
 import { clock, folderName } from "./util";
 
-const CARD = "rounded-xl border bg-card p-4";
+export const CARD = "rounded-xl border bg-card p-4";
 
 const ACTIVITY = [
   ["Coding", Code],
@@ -44,7 +44,7 @@ function Activity({ line }: { line: string }) {
   );
 }
 
-function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
+export function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
   const [open, setOpen] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const running = STAGES.some((name) => steps[name].state === "running");
@@ -60,12 +60,12 @@ function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
         const step = steps[name];
         const agent = stages.find((s) => s.stage === name);
         const spent = step.spent + (step.state === "running" ? now - step.since : 0);
-        const expanded = open === name || (open === null && step.state === "running");
+        const expanded = open === name;
         return (
           <div key={name} className={`step ${step.state}`}>
             <button
               type="button"
-              onClick={() => setOpen(expanded ? "" : name)}
+              onClick={() => setOpen(expanded ? null : name)}
               className="flex h-9 w-full items-center gap-2.5 px-3 text-left hover:bg-accent"
             >
               <span className="grid size-4 shrink-0 place-items-center">
@@ -88,7 +88,7 @@ function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
               <ChevronDown className={cn("size-3 text-muted-foreground", !expanded && "-rotate-90", !step.log.length && "invisible")} />
             </button>
             {expanded && step.log.length > 0 && (
-              <div className="ml-5 border-l py-1 pl-4">
+              <div className="ml-5 max-h-60 overflow-y-auto border-l py-1 pl-4">
                 {step.log.map((line, i) => (
                   <Activity key={i} line={line} />
                 ))}
@@ -97,6 +97,46 @@ function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Everything the agents are doing, as it happens: files read, searches, commands and edits. */
+function Feed({ lines, busy }: { lines: Line[]; busy: boolean }) {
+  const [open, setOpen] = useState<boolean | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const shown = open ?? busy;
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [lines, shown]);
+  if (!lines.length && !busy) return null;
+  return (
+    <div className="rounded-xl border bg-card">
+      <button type="button" onClick={() => setOpen(!shown)} className="flex h-9 w-full items-center gap-2 px-3 text-left text-sm">
+        {busy ? <Spinner className="text-warning" /> : <Check className="size-4 text-success" />}
+        <span className="shrink-0 font-medium">{busy ? "Working" : "Activity"}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          {shown ? "" : `${lines.length} ${lines.length === 1 ? "step" : "steps"}`}
+        </span>
+        <ChevronDown className={cn("size-3 text-muted-foreground", !shown && "-rotate-90")} />
+      </button>
+      {shown && (
+        <div ref={box} className="max-h-80 overflow-y-auto border-t px-3 py-2 font-mono text-xs leading-5">
+          {lines.map((line, i) =>
+            line.text.startsWith("> ") ? (
+              <pre key={i} className="m-0 mb-1 ml-3 border-l pl-2 whitespace-pre-wrap text-muted-foreground/70">
+                {line.text.slice(2)}
+              </pre>
+            ) : (
+              <div key={i} className="flex gap-2 break-all">
+                <span className="w-12 shrink-0 text-muted-foreground/60">{TITLES[line.stage]}</span>
+                <span className="min-w-0 whitespace-pre-wrap">{line.text}</span>
+              </div>
+            ),
+          )}
+          {busy && !lines.length && <div className="text-muted-foreground">Starting the agent…</div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -156,9 +196,13 @@ function PlanCard({ plan, children }: { plan: Plan; children?: React.ReactNode }
 
 type LiveProps = {
   session: Session;
-  steps: Steps;
-  stages: Stage[];
+  feed: Line[];
   busy: boolean;
+  /** Branches already merged into the folder from this window. */
+  applied: string[];
+  onApply: (branch: string) => void;
+  onCommit: () => void;
+  onOpenFolder: () => void;
   onSession: (session: Session | null) => void;
   onAct: (work: () => Promise<void>) => Promise<void>;
   onChanges: () => void;
@@ -167,16 +211,33 @@ type LiveProps = {
   onAnswer: (approve: boolean) => void;
 };
 
-export function Live({ session, steps, stages, busy, onSession, onAct, onChanges, onRevise, approval, onAnswer }: LiveProps) {
+export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFolder, onSession, onAct, onChanges, onRevise, approval, onAnswer }: LiveProps) {
   const { plan, result, draft, published } = session;
   const [saved, setSaved] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
   if (plan && !plan.tasks.length) {
+    const branch = session.pending;
     return (
       <>
         <History turns={session.history} />
         <Asked text={session.goal} files={session.files} />
+        <Feed lines={feed} busy={false} />
         <Answer text={plan.answer} />
+        {plan.action === "apply" &&
+          (branch && !applied.includes(branch) ? (
+            <Button variant="primary" className="self-start" disabled={busy} onClick={() => onApply(branch)}>
+              Apply the changes to my folder
+            </Button>
+          ) : (
+            <p className="m-0 text-sm text-muted-foreground">
+              {branch ? "Already applied to your folder." : "There is no run waiting to be applied in this chat."}
+            </p>
+          ))}
+        {plan.action === "commit" && (
+          <Button variant="primary" className="self-start" disabled={busy} onClick={onCommit}>
+            Commit the changes in my folder
+          </Button>
+        )}
       </>
     );
   }
@@ -184,9 +245,14 @@ export function Live({ session, steps, stages, busy, onSession, onAct, onChanges
     <>
       <History turns={session.history} />
       <Asked text={session.goal} files={session.files} />
-      <StepList steps={steps} stages={stages} />
+      <Feed lines={feed} busy={busy} />
       {plan && (
         <PlanCard plan={plan}>
+          {plan.direct && !session.approved && (
+            <p className="mt-0 mb-2 text-xs text-muted-foreground">
+              A small change: the planner makes it itself, without a separate review.
+            </p>
+          )}
           {!session.approved && (
             <div className="flex gap-2">
               <Button
@@ -197,7 +263,6 @@ export function Live({ session, steps, stages, busy, onSession, onAct, onChanges
                   void onAct(async () => {
                     const done = await api.execute();
                     onSession({ ...session, approved: true, result: done });
-                    onChanges();
                   });
                 }}
               >
@@ -250,6 +315,27 @@ export function Live({ session, steps, stages, busy, onSession, onAct, onChanges
       )}
       {result && (
         <>
+          <div className={cn(CARD, applied.includes(result.branch) ? "border-success/40" : "border-primary/50")}>
+            <h3 className="m-0 mb-1 text-sm font-semibold">
+              {applied.includes(result.branch) ? "Applied to your folder" : "Done. Your folder has not changed yet."}
+            </h3>
+            <p className="mt-0 mb-3 text-sm text-muted-foreground">
+              {applied.includes(result.branch)
+                ? "The new and changed files are in your project folder now."
+                : "Apply copies the changes into your project folder. You can also keep chatting first: the next message builds on this."}
+            </p>
+            <div className="flex gap-2">
+              {!applied.includes(result.branch) && (
+                <Button variant="primary" disabled={busy} onClick={() => onApply(result.branch)}>
+                  Apply to my folder
+                </Button>
+              )}
+              <Button onClick={onChanges}>See changes</Button>
+              <Button variant="ghost" onClick={onOpenFolder}>
+                Open folder
+              </Button>
+            </div>
+          </div>
           {result.lessons.map((lesson) => (
             <div key={lesson} className={cn(CARD, "flex items-center gap-3 py-3")}>
               <Lightbulb className="size-4 shrink-0 text-warning" />
@@ -280,7 +366,7 @@ export function Live({ session, steps, stages, busy, onSession, onAct, onChanges
               <CopyButton text={result.branch} title="Copy branch name" />
             </p>
             <p className="my-1 text-xs break-all text-muted-foreground">
-              Files are in {result.worktree}. PlanForge never merges them.
+              The run's own copy is in {result.worktree}.
               <CopyButton text={result.worktree} title="Copy folder path" />
             </p>
             {!result.canPublish && <p className="text-xs text-muted-foreground">No origin remote to publish to.</p>}

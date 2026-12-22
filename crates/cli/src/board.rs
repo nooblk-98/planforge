@@ -228,6 +228,15 @@ fn apply(inner: &mut Inner, event: &Event) {
             run(publish, "writing the pull request".into());
         }
         Event::Warning { .. } => {}
+        Event::Activity { text, .. } => {
+            let text = text.lines().next().unwrap_or("");
+            let text: String = text.chars().take(50).collect();
+            for line in [plan, work, review, publish] {
+                if line.state == State::Running {
+                    line.detail.clone_from(&text);
+                }
+            }
+        }
     }
 }
 
@@ -254,6 +263,7 @@ fn plain(event: &Event, tasks: usize) -> String {
         Event::Learning => "[review] looking for lessons".into(),
         Event::Describing => "[publish] writing the pull request".into(),
         Event::Warning { message } => format!("Warning: {message}"),
+        Event::Activity { stage, text } => format!("[{}] {text}", stage.name()),
     }
 }
 

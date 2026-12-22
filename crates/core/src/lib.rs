@@ -1,6 +1,7 @@
 //! Engine behind PlanForge: Claude plans and reviews, OpenCode writes the code.
 //! No UI code belongs here, so the CLI and the desktop app can share it.
 pub mod account;
+pub mod activity;
 pub mod claude;
 pub mod clis;
 pub mod codex;

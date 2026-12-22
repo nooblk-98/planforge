@@ -1,6 +1,7 @@
 //! OpenCode as the coder, using the provider login from `opencode auth login`.
 use crate::{
     account::{sorted_efforts, Model},
+    activity::Activity,
     process,
     skills::SkillSet,
     stage::Agent,
@@ -55,6 +56,7 @@ impl OpenCode {
         agent: &Agent,
         prompt: &str,
         usage: &mut Usage,
+        say: &dyn Fn(String),
     ) -> Result<String> {
         let mut cmd = Command::new(&self.binary);
         cmd.current_dir(dir)
@@ -65,7 +67,7 @@ impl OpenCode {
                 read_config(agent.skills.as_ref()),
             )
             .args(["run", "--format", "json", "--agent", READER]);
-        self.run(cmd, agent, prompt, usage)
+        self.run(cmd, dir, agent, prompt, usage, say)
     }
 
     /// Lets OpenCode edit files in `dir` and returns its closing message.
@@ -77,20 +79,23 @@ impl OpenCode {
         agent: &Agent,
         prompt: &str,
         usage: &mut Usage,
+        say: &dyn Fn(String),
     ) -> Result<String> {
         let mut cmd = Command::new(&self.binary);
         cmd.current_dir(dir)
             .env("OPENCODE_CONFIG_CONTENT", config(agent.skills.as_ref()))
             .args(["run", "--format", "json"]);
-        self.run(cmd, agent, prompt, usage)
+        self.run(cmd, dir, agent, prompt, usage, say)
     }
 
     fn run(
         &self,
         mut cmd: Command,
+        dir: &Path,
         agent: &Agent,
         prompt: &str,
         usage: &mut Usage,
+        say: &dyn Fn(String),
     ) -> Result<String> {
         if let Some(model) = &agent.model {
             cmd.args(["--model", model]);
@@ -99,7 +104,10 @@ impl OpenCode {
             cmd.args(["--variant", effort]);
         }
         usage.calls += 1;
-        let out = process::run(cmd, prompt, self.timeout)?;
+        let mut activity = Activity::new(dir);
+        let out = process::watch(cmd, prompt, self.timeout, &mut |line| {
+            activity.opencode(line).into_iter().for_each(say)
+        })?;
         let (text, error) = parse_events(&out.stdout, usage);
         if let Some(error) = error {
             bail!("OpenCode failed: {error}");
