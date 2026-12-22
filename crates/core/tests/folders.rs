@@ -64,10 +64,7 @@ fn folders_with_and_without_git() {
 
     // The user edits their folder before applying.
     fs::write(plain.join("notes.txt"), "mine, edited\r\n").unwrap();
-    assert_eq!(
-        git::apply(&repo, "planforge/2", None).unwrap(),
-        git::Applied::Done
-    );
+    assert!(done(git::apply(&repo, "planforge/2", None).unwrap()));
     assert_eq!(
         fs::read_to_string(plain.join("index.html")).unwrap(),
         "<canvas>\n"
@@ -133,6 +130,30 @@ fn folders_with_and_without_git() {
     git::apply(&repo, "planforge/4", Some(git::Keep::Runs)).unwrap();
     assert_eq!(fs::read_to_string(own.join("b.txt")).unwrap().trim(), "b");
     assert!(git::apply(&repo, "main", None).is_err());
+    assert!(!git::branches(&repo)
+        .unwrap()
+        .iter()
+        .any(|b| b == "planforge/4"));
+
+    // Undo takes a run back out, the user's replaced file included, and it can go in again.
+    let last = temp.path().join("run5");
+    a_run(&repo, &last, "planforge/5", "c.txt", "c\n");
+    fs::write(own.join("c.txt"), "my c\n").unwrap();
+    fs::write(own.join("a.txt"), "still editing\n").unwrap();
+    let git::Applied::Done(applied) =
+        git::apply(&repo, "planforge/5", Some(git::Keep::Runs)).unwrap()
+    else {
+        panic!("not applied")
+    };
+    git::undo(&repo, &applied).unwrap();
+    assert_eq!(fs::read_to_string(own.join("c.txt")).unwrap(), "my c\n");
+    assert_eq!(
+        fs::read_to_string(own.join("a.txt")).unwrap(),
+        "still editing\n"
+    );
+    fs::remove_file(own.join("c.txt")).unwrap();
+    assert!(done(git::apply(&repo, "planforge/5", None).unwrap()));
+    fs::write(own.join("a.txt"), "a\n").unwrap();
     assert!(git::commit_all(&repo, "nothing").is_err());
     fs::write(own.join("a.txt"), "changed\n").unwrap();
     git::commit_all(&repo, "Update").unwrap();
@@ -162,4 +183,8 @@ fn folders_with_and_without_git() {
         .to_string()
         .contains("too large"));
     assert!(!git::is_plain(&big) && !big.join(".git").exists());
+}
+
+fn done(applied: git::Applied) -> bool {
+    matches!(applied, git::Applied::Done(_))
 }

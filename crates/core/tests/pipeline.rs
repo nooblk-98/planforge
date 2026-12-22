@@ -359,7 +359,7 @@ fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
     assert_eq!(record(&s)["skills"]["work"], json!(["tdd"]));
     assert_eq!(record(&s)["usage"]["claude"]["calls"], 4);
 
-    // Pushes the run's branch and nothing else.
+    // From the main branch, a pull request gets a feature branch of its own.
     let origin = bin.join("origin.git");
     git(bin, &["init", "-q", "--bare", origin.to_str().unwrap()]);
     assert!(!repo_git::has_origin(&s.repo).unwrap());
@@ -367,11 +367,21 @@ fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
         &s.repo,
         &["remote", "add", "origin", origin.to_str().unwrap()],
     );
-    let published = publish::publish(&s.repo, &done.branch, Some("main"), &draft).unwrap();
+    let main = repo_git::current_branch(&s.repo).unwrap().unwrap();
+    repo_git::push(&s.repo, &main).unwrap();
+    git(
+        &origin,
+        &["symbolic-ref", "HEAD", &format!("refs/heads/{main}")],
+    );
+    repo_git::apply(&s.repo, &done.branch, None).unwrap();
+    let (head, published) = publish::publish(&s.repo, &main, &draft).unwrap();
+    assert_eq!(head, "feature/add-hello");
+    assert_eq!(repo_git::current_branch(&s.repo).unwrap().unwrap(), main);
     // `gh` cannot open a pull request against a local folder.
     assert!(matches!(published, Published::PushedOnly(_)));
     let heads = git(&origin, &["for-each-ref", "--format=%(refname)"]);
-    assert_eq!(heads.trim(), format!("refs/heads/{}", done.branch));
+    assert_eq!(heads.lines().count(), 2, "{heads}");
+    assert!(heads.contains("refs/heads/feature/add-hello"));
 }
 
 /// Answers each stage by the opening words of its prompt, in Codex's JSON lines.

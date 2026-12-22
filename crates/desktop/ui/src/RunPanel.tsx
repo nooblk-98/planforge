@@ -1,4 +1,4 @@
-import { FileDiff as DiffIcon, FileMinus, FilePen, FilePlus, FolderOpen, GitBranch, GitCommitHorizontal, GitMerge, Play } from "lucide-react";
+import { FileDiff as DiffIcon, FileMinus, FilePen, FilePlus, FolderOpen, GitBranch, GitCommitHorizontal, GitMerge, Play, Undo2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { UsageCard } from "./UsageCard";
 import type { Cli, ProjectInfo, Stage, Status } from "./api";
@@ -15,6 +15,8 @@ type Props = {
   /** The finished run that can be merged into the folder. */
   branch?: string;
   applied: boolean;
+  /** Takes the added run back out; only for the newest one. */
+  onUndo?: () => void;
   info: ProjectInfo | null;
   /** The files the run has created, changed or deleted so far. */
   files: FileDiff[];
@@ -88,8 +90,13 @@ export function RunPanel({ steps, stages, statuses, busy, branch, applied, info,
         )}
         <div className="mt-2 flex flex-col gap-2">
           <Button variant="primary" disabled={busy || !branch || applied} onClick={() => branch && on.onApply(branch)}>
-            <GitMerge /> {applied ? "Applied" : "Merge into my folder"}
+            <GitMerge /> {applied ? "Added" : `Add to ${info?.branch ?? "my folder"}`}
           </Button>
+          {applied && on.onUndo && (
+            <Button disabled={busy} onClick={on.onUndo}>
+              <Undo2 /> Undo
+            </Button>
+          )}
           <Button onClick={on.onRun}>
             <Play /> Run app
           </Button>

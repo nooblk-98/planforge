@@ -73,6 +73,8 @@ struct App(Arc<Mutex<Current>>);
 struct Current {
     run: Option<Run>,
     last: Option<Last>,
+    /// The newest applied run, so it can be taken back out.
+    undo: Option<(String, PathBuf, git::Undo)>,
 }
 
 /// Where a run waiting for approval hears the user's answer.
@@ -299,23 +301,28 @@ async fn draft(handle: AppHandle, app: State<'_, App>) -> Result<Draft, String> 
     .await
 }
 
+/// The branch the folder is on, which is the one that gets pushed.
+fn checked_out(repo: &Path) -> Result<String> {
+    git::current_branch(repo)?.context("No branch is checked out. Switch to one first.")
+}
+
 /// The user pressed the button that says it pushes. Nothing here merges.
 #[tauri::command]
 async fn publish_run(app: State<'_, App>, draft: Draft) -> Result<Value, String> {
     with_run(&app, move |current| {
         let run = current.run.as_ref().context("There is no finished run.")?;
-        let done = run.finished.as_ref().context("The run has not finished.")?;
+        run.finished.as_ref().context("The run has not finished.")?;
         let repo = git::root(&run.project.path)?;
-        let base = done.base_branch.as_deref();
-        Ok(match publish::publish(&repo, &done.branch, base, &draft)? {
-            Published::PullRequest(url) => json!({ "url": url }),
-            Published::PushedOnly(why) => json!({ "pushedOnly": why }),
+        let (branch, published) = publish::publish(&repo, &checked_out(&repo)?, &draft)?;
+        Ok(match published {
+            Published::PullRequest(url) => json!({ "branch": branch, "url": url }),
+            Published::PushedOnly(why) => json!({ "branch": branch, "pushedOnly": why }),
         })
     })
     .await
 }
 
-/// The user pressed Apply: merges a run's changes into their folder.
+/// Puts a run's changes on the branch the folder has checked out.
 #[tauri::command]
 async fn apply_run(
     app: State<'_, App>,
@@ -329,17 +336,54 @@ async fn apply_run(
             Some("runs") => Some(git::Keep::Runs),
             _ => None,
         };
-        // Files that clash come back, for the user to choose whose version wins.
-        if let git::Applied::Clash(files) = git::apply(&git::root(&path)?, &branch, keep)? {
-            return Ok(files);
+        let repo = git::root(&path)?;
+        // Applied to another branch, it would bring the first one's commits along.
+        let started = current
+            .last
+            .as_ref()
+            .filter(|l| l.branch == branch)
+            .and_then(|l| l.base_branch.clone());
+        if let Some(started) = started {
+            if !git::is_plain(&repo) && git::current_branch(&repo)?.as_ref() != Some(&started) {
+                bail!("This run started on {started}. Switch back to it to add the changes.");
+            }
         }
-        // The folder now has it, so the next message starts from the folder.
-        if current.last.as_ref().is_some_and(|l| l.branch == branch) {
-            current.last = None;
+        match git::apply(&repo, &branch, keep)? {
+            // Files that clash come back, for the user to choose whose version wins.
+            git::Applied::Clash(files) => Ok(files),
+            git::Applied::Done(undo) => {
+                // The folder now has it, so the next message starts from the folder.
+                if current.last.as_ref().is_some_and(|l| l.branch == branch) {
+                    current.last = None;
+                }
+                current.undo = Some((branch, repo, undo));
+                Ok(Vec::new())
+            }
         }
-        Ok(Vec::new())
     })
     .await
+}
+
+/// The user pressed Undo: takes the run just applied back out of their branch.
+#[tauri::command]
+async fn undo_run(app: State<'_, App>, branch: String) -> Result<(), String> {
+    with_run(&app, move |current| {
+        let (_, repo, undo) = current
+            .undo
+            .as_ref()
+            .filter(|(applied, ..)| *applied == branch)
+            .context("Only the last added run can be undone.")?;
+        git::undo(repo, undo)?;
+        current.undo = None;
+        Ok(())
+    })
+    .await
+}
+
+/// The user picked another branch under the composer.
+#[tauri::command]
+async fn switch_branch(app: State<'_, App>, path: PathBuf, branch: String) -> Result<(), String> {
+    with_run(&app, move |_| git::switch(&git::root(&path)?, &branch)).await
 }
 
 /// The user pressed Commit: commits what has changed in their folder.
@@ -496,6 +540,7 @@ async fn project_info(path: PathBuf) -> Result<Value, String> {
         };
         Ok(json!({
             "branch": branch,
+            "branches": git::branches(&path)?,
             "files": git::files(&path)?,
             "plain": plain,
             "changes": if plain { 0 } else { git::changes(&path)?.lines().count() },
@@ -605,13 +650,14 @@ async fn test_project(handle: AppHandle, app: State<'_, App>) -> Result<Value, S
     .await
 }
 
-/// The user chose Push: the run's branch goes to `origin`, with no pull request.
+/// The user chose Push: the branch they are on goes to `origin`, with no pull request.
 #[tauri::command]
 async fn push_run(app: State<'_, App>) -> Result<(), String> {
     with_run(&app, move |current| {
         let run = current.run.as_ref().context("There is no finished run.")?;
-        let done = run.finished.as_ref().context("There is no finished run.")?;
-        publish::push(&git::root(&run.project.path)?, &done.branch)
+        run.finished.as_ref().context("There is no finished run.")?;
+        let repo = git::root(&run.project.path)?;
+        publish::push(&repo, &checked_out(&repo)?)
     })
     .await
 }
@@ -879,6 +925,8 @@ fn main() {
             set_permission,
             draft,
             apply_run,
+            undo_run,
+            switch_branch,
             commit_folder,
             publish_run,
             remember_lesson,

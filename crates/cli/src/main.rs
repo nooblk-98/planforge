@@ -1,6 +1,6 @@
 mod board;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use board::Board;
 use clap::{Parser, Subcommand, ValueEnum};
 use planforge_core::{
@@ -332,11 +332,6 @@ fn main() -> Result<()> {
                         memory.add_lesson(lesson)?;
                     }
                 }
-                // The work is committed, so a problem here is reported, not fatal.
-                if let Err(error) = offer_publish(&pipeline, &board, &goal, &done) {
-                    board.stop(false);
-                    println!("Not published: {error:#}");
-                }
                 if let Some(tried) = &done.tried {
                     let verdict = match (tried.passed, tried.ran) {
                         (true, _) => "The app was run and works.",
@@ -346,24 +341,36 @@ fn main() -> Result<()> {
                     println!("\n{verdict}\n{}", tried.report);
                 }
                 println!("\nDone. Review the files in {}", done.worktree.display());
-                if confirm("Apply the changes to your folder?")? {
-                    let mut applied = git::apply(&pipeline.repo, &done.branch, None)?;
-                    if let git::Applied::Clash(files) = &applied {
-                        println!("These differ in your folder: {}", files.join(", "));
-                        if confirm("Replace them with the run's version? (a copy is kept)")? {
-                            applied =
-                                git::apply(&pipeline.repo, &done.branch, Some(git::Keep::Runs))?;
+                // The work goes onto the branch that is checked out, as it was asked for.
+                let moved = !git::is_plain(&pipeline.repo)
+                    && git::current_branch(&pipeline.repo)? != done.base_branch;
+                if moved {
+                    println!(
+                        "You switched branches, so nothing was added. To add it: git merge {}",
+                        done.branch
+                    );
+                    return Ok(());
+                }
+                let mut applied = git::apply(&pipeline.repo, &done.branch, None)?;
+                if let git::Applied::Clash(files) = &applied {
+                    println!("These differ in your folder: {}", files.join(", "));
+                    if confirm("Replace them with the run's version? (a copy is kept)")? {
+                        applied = git::apply(&pipeline.repo, &done.branch, Some(git::Keep::Runs))?;
+                    }
+                }
+                match applied {
+                    git::Applied::Done(applied) => {
+                        println!("Added to your folder.");
+                        if confirm("Undo it?")? {
+                            git::undo(&pipeline.repo, &applied)?;
+                            println!("Undone. The work is on branch {}.", done.branch);
+                        } else if let Err(error) = offer_publish(&pipeline, &board, &goal, &done) {
+                            // The work is committed, so this is reported, not fatal.
+                            board.stop(false);
+                            println!("Not published: {error:#}");
                         }
                     }
-                    println!(
-                        "{}",
-                        match applied {
-                            git::Applied::Done => "Applied.",
-                            git::Applied::Clash(_) => "Not applied. Your folder is unchanged.",
-                        }
-                    );
-                } else if !git::is_plain(&pipeline.repo) {
-                    println!("To keep the work: git merge {}", done.branch);
+                    git::Applied::Clash(_) => println!("Not added. Your folder is unchanged."),
                 }
                 Ok(())
             });
@@ -397,18 +404,14 @@ fn offer_publish(pipeline: &Pipeline, board: &Board, goal: &str, done: &Finished
     board.stop(draft.is_ok());
     let draft = draft?;
     println!("{}\n\n{}\n", draft.title, draft.body);
-    let question = format!("Push {} to origin and open this pull request?", done.branch);
-    if !confirm(&question)? {
+    let branch = git::current_branch(&pipeline.repo)?.context("no branch is checked out")?;
+    if !confirm("Push to origin and open this pull request?")? {
         return Ok(());
     }
-    let base = done.base_branch.as_deref();
-    match publish::publish(&pipeline.repo, &done.branch, base, &draft)? {
-        Published::PullRequest(url) => println!("Pull request: {url}"),
-        Published::PushedOnly(why) => {
-            println!(
-                "Pushed {}, but could not open the pull request:\n{why}",
-                done.branch
-            )
+    match publish::publish(&pipeline.repo, &branch, &draft)? {
+        (_, Published::PullRequest(url)) => println!("Pull request: {url}"),
+        (head, Published::PushedOnly(why)) => {
+            println!("Pushed {head}, but could not open the pull request:\n{why}")
         }
     }
     Ok(())

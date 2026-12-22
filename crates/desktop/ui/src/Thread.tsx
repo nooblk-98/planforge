@@ -252,6 +252,8 @@ type LiveProps = {
   busy: boolean;
   /** Branches already merged into the folder from this window. */
   applied: string[];
+  /** The branch the folder is on. */
+  current: string | null;
   onApply: (branch: string) => void;
   onCommit: () => void;
   /** Start the project and show it. */
@@ -266,7 +268,7 @@ type LiveProps = {
   onAnswer: (approve: boolean) => void;
 };
 
-export function Live({ session, feed, busy, applied, onApply, onCommit, onRun, onSession, onAct, onChanges, onShowPanel, onRevise, approval, onAnswer }: LiveProps) {
+export function Live({ session, feed, busy, applied, current, onApply, onCommit, onRun, onSession, onAct, onChanges, onShowPanel, onRevise, approval, onAnswer }: LiveProps) {
   const { plan, result } = session;
   const [saved, setSaved] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -398,9 +400,11 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onRun, o
           {result.tried && <Tested tried={result.tried} />}
           <p className="m-0 flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">
             <Check className={cn("size-4", applied.includes(result.branch) && "text-success")} />
-            {applied.includes(result.branch) ? "Applied to your folder." : "Done. Your folder has not changed yet."}
+            {applied.includes(result.branch)
+              ? `Added to ${current ?? "your folder"}.`
+              : "Done, but not added to your folder yet."}
             <button type="button" className="text-foreground underline underline-offset-2" onClick={onShowPanel}>
-              {applied.includes(result.branch) ? "Run, publish or see the changes" : "Merge or publish it"} in the right panel
+              {applied.includes(result.branch) ? "Run, undo or publish it" : "Add it"} in the right panel
             </button>
           </p>
           {result.lessons.map((lesson) => (
@@ -434,34 +438,31 @@ type PublishProps = {
   result: NonNullable<Session["result"]>;
   busy: boolean;
   applied: string[];
-  onApply: (branch: string) => void;
+  /** The branch the folder is on, which is what gets pushed. */
+  current: string | null;
   onSession: (session: Session) => void;
   onAct: (work: () => Promise<void>) => Promise<void>;
 };
 
-/** What to do with a finished run's branch. It lives in the right panel. */
-export function Publish({ session, result, busy, applied, onApply, onSession, onAct }: PublishProps) {
+/** Sends the work to GitHub. It lives in the right panel. */
+export function Publish({ session, result, busy, applied, current, onSession, onAct }: PublishProps) {
   const { draft, published } = session;
+  const ready = result.canPublish && applied.includes(result.branch) && !!current;
   return (
     <div className={cn(CARD, "p-3")}>
       <h3 className="m-0 mb-2 flex items-center gap-2 text-sm font-semibold">
         <GitPullRequest className="size-4" /> Publish
       </h3>
-      <p className="my-1 flex items-center gap-1.5 text-sm">
-        <GitBranch className="size-3.5 text-muted-foreground" />
-        <code className="font-mono text-xs">{result.branch}</code>
-        <CopyButton text={result.branch} title="Copy branch name" />
-      </p>
-      <p className="my-1 text-xs break-all text-muted-foreground">
-        The run's own copy is in {result.worktree}.
-        <CopyButton text={result.worktree} title="Copy folder path" />
-      </p>
+      {current && (
+        <p className="my-1 flex items-center gap-1.5 text-sm">
+          <GitBranch className="size-3.5 text-muted-foreground" />
+          <code className="min-w-0 truncate font-mono text-xs">{current}</code>
+          <CopyButton text={current} title="Copy branch name" />
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap gap-2">
-        <Button disabled={busy || applied.includes(result.branch)} onClick={() => onApply(result.branch)}>
-          <GitCommitHorizontal /> {applied.includes(result.branch) ? "Committed" : "Commit to my folder"}
-        </Button>
         <Button
-          disabled={busy || !result.canPublish || session.pushed || !!published}
+          disabled={busy || !ready || session.pushed || !!published}
           onClick={() =>
             void onAct(async () => {
               await api.push();
@@ -469,10 +470,10 @@ export function Publish({ session, result, busy, applied, onApply, onSession, on
             })
           }
         >
-          <GitBranch /> {session.pushed ? "Pushed" : "Push branch"}
+          <GitBranch /> {session.pushed ? "Pushed" : `Push ${current ?? "branch"}`}
         </Button>
         <Button
-          disabled={busy || !result.canPublish || !!draft}
+          disabled={busy || !ready || !!draft}
           onClick={() =>
             void onAct(async () => {
               const next = await api.draft();
@@ -514,10 +515,13 @@ export function Publish({ session, result, busy, applied, onApply, onSession, on
                 })
               }
             >
-              Push branch and open pull request
+              Push and open pull request
             </Button>
           )}
         </div>
+      )}
+      {published && (
+        <p className="mb-0 text-xs break-all text-muted-foreground">Pushed {published.branch}.</p>
       )}
       {published?.url && <p className="text-sm break-all">Pull request: {published.url}</p>}
       {published?.pushedOnly && (

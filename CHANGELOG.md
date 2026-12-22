@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0
+- A finished run is added to the branch you have checked out, by itself. Undo in the right panel takes the last one
+  back out. While it runs, the agent still works in a private copy, so your own edits are safe.
+- The branch is shown under the composer, and you can switch it there.
+- A new branch is made only for "Create pull request" from your main branch. "Push" sends the branch you are on.
+
 ## 0.13.0
 - When testing fails, the findings go back to Plan. The planned fix is coded, reviewed and tested again, up to your
   limit in Settings. If the tester itself cannot run, you now see why.
