@@ -1,6 +1,6 @@
 //! The four stages of a run. Each has its own model and its own skills.
-use crate::skills::SkillSet;
-use anyhow::{Context, Result};
+use crate::skills::{self, SkillSet};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -53,6 +53,25 @@ pub struct Agents {
     pub publish: Agent,
 }
 
+impl Agents {
+    /// Each stage with its saved model and every skill installed for it.
+    pub fn load(data: &Path) -> Result<Self> {
+        let settings = Settings::load(data)?;
+        let agent = |stage| -> Result<Agent> {
+            Ok(Agent {
+                model: settings.models.get(&stage).cloned(),
+                skills: skills::installed(data, stage)?,
+            })
+        };
+        Ok(Self {
+            plan: agent(Stage::Plan)?,
+            work: agent(Stage::Work)?,
+            review: agent(Stage::Review)?,
+            publish: agent(Stage::Publish)?,
+        })
+    }
+}
+
 /// The models the user picked, kept in `settings.json` in the data folder.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Settings {
@@ -68,6 +87,22 @@ impl Settings {
         }
         serde_json::from_str(&fs::read_to_string(&path)?)
             .with_context(|| format!("{} is not valid", path.display()))
+    }
+
+    /// Chooses a stage's model, or goes back to the CLI's default with `None`.
+    pub fn set_model(&mut self, stage: Stage, model: Option<String>) -> Result<()> {
+        match model.map(|m| m.trim().to_owned()).filter(|m| !m.is_empty()) {
+            None => {
+                self.models.remove(&stage);
+            }
+            Some(model) => {
+                if stage == Stage::Work && !model.contains('/') {
+                    bail!("the work model is provider/model. `opencode models` lists them.");
+                }
+                self.models.insert(stage, model);
+            }
+        }
+        Ok(())
     }
 
     pub fn save(&self, data: &Path) -> Result<()> {

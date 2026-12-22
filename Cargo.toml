@@ -1,9 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/cli"]
+members = ["crates/core", "crates/cli", "crates/desktop"]
+# The desktop app needs its web UI built first, so plain `cargo` commands leave it out.
+default-members = ["crates/core", "crates/cli"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [workspace.dependencies]

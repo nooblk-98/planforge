@@ -21,6 +21,9 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - Stage skills live in `<data>/skills/<stage>/`, a Claude plugin folder (`--plugin-dir`) that OpenCode reads through
   `skills.paths`.
 
+- The owner wants both a CLI and a desktop GUI, in the manner of T3 Code (2026-12-22). The UI is our own CSS with
+  T3 Code's dark colors; no T3 files are copied.
+
 ## Facts worth keeping
 - `claude -p` and the Agent SDK draw on the plan's normal limits when signed in with a plan. Anthropic announced and then
   paused a change to this in June 2026, so check again before a release:
@@ -32,8 +35,8 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - T3 Code's web app is about 424,000 lines tied to its own server, so forking it does not fit a Rust backend.
 
 ## Status
-- Built: engine and CLI. The loop passes tests with fake CLIs. Run records hold usage and outcome; `--setup`
+- Built: engine, CLI and the desktop app. The loop passes tests with fake CLIs. Run records hold usage and outcome; `--setup`
   prepares each new worktree.
 - CI builds and tests on Windows, but the end-to-end tests with fake CLIs are Unix-only.
 - The stage view and skills have not been tried on Windows, and no model has loaded a stage skill in a real run.
-- Not yet done: a run with real signed-in Claude and OpenCode, including on Windows, the desktop UI, SSH remotes, sandboxing.
+- Not yet done: a run with real signed-in Claude and OpenCode, including on Windows, SSH remotes, sandboxing.

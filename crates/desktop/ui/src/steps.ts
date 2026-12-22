@@ -1,0 +1,93 @@
+// The four stages as the run goes, like the steps of a CI job. Mirrors the CLI's board.
+import type { StageName } from "./api";
+
+export type RunEvent =
+  | { type: "planning" | "setting_up" | "learning" | "describing" }
+  | { type: "coding"; task: number; attempt: number }
+  | { type: "testing" | "reviewing" | "committed"; task: number }
+  | { type: "rejected"; task: number; feedback: string }
+  | { type: "warning"; message: string };
+
+export type State = "waiting" | "running" | "done" | "failed";
+export type Step = { state: State; detail: string; since: number; spent: number; log: string[] };
+export type Steps = Record<StageName, Step>;
+
+export const STAGES: StageName[] = ["plan", "work", "review", "publish"];
+
+const idle = (): Step => ({ state: "waiting", detail: "", since: 0, spent: 0, log: [] });
+export const freshSteps = (): Steps => ({ plan: idle(), work: idle(), review: idle(), publish: idle() });
+
+function moveTo(step: Step, state: State, now: number): Step {
+  const spent = step.spent + (step.state === "running" ? now - step.since : 0);
+  return { ...step, state, spent, since: now };
+}
+
+/** Marks whatever is still running as done or failed, when a command returns. */
+export function settle(steps: Steps, ok: boolean, now = Date.now()): Steps {
+  const next = { ...steps };
+  for (const name of STAGES) {
+    if (next[name].state === "running") next[name] = moveTo(next[name], ok ? "done" : "failed", now);
+  }
+  return next;
+}
+
+export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.now()): Steps {
+  const next = { ...steps };
+  const run = (name: StageName, detail: string, line: string) => {
+    const step = next[name].state === "running" ? next[name] : moveTo(next[name], "running", now);
+    next[name] = { ...step, detail, log: [...step.log, line] };
+  };
+  const finish = (name: StageName, state: State) => {
+    if (next[name].state === "running") next[name] = moveTo(next[name], state, now);
+  };
+  const of = (task: number) => `task ${task}/${tasks}`;
+
+  switch (event.type) {
+    case "planning":
+      run("plan", "reading the code", "Claude is reading the code and planning");
+      break;
+    case "setting_up":
+      run("work", "setup command", "Running the setup command");
+      break;
+    case "coding": {
+      if (next.review.state !== "waiting") next.review = { ...next.review, state: "waiting", detail: "" };
+      const again = event.attempt > 1 ? `, attempt ${event.attempt}` : "";
+      run("work", of(event.task) + again, `OpenCode is coding ${of(event.task)}${again}`);
+      break;
+    }
+    case "testing":
+      run("work", `${of(event.task)}, testing`, `Testing ${of(event.task)}`);
+      break;
+    case "reviewing":
+      finish("work", "done");
+      run("review", of(event.task), `Claude is reviewing ${of(event.task)}`);
+      break;
+    case "rejected": {
+      // A failed test never reaches review, so it counts against the work.
+      const name = next.review.state === "running" ? "review" : "work";
+      next[name] = {
+        ...next[name],
+        detail: `${of(event.task)} rejected`,
+        log: [...next[name].log, `Rejected: ${event.feedback}`],
+      };
+      finish(name, "failed");
+      break;
+    }
+    case "committed":
+      finish("work", "done");
+      finish("review", "done");
+      next.review = { ...next.review, log: [...next.review.log, `Committed ${of(event.task)}`] };
+      break;
+    case "learning":
+      run("review", "looking for lessons", "Claude is looking for lessons");
+      break;
+    case "describing":
+      finish("review", "done");
+      run("publish", "writing the pull request", "Claude is writing the pull request");
+      break;
+    case "warning":
+      next.work = { ...next.work, log: [...next.work.log, `Warning: ${event.message}`] };
+      break;
+  }
+  return next;
+}
