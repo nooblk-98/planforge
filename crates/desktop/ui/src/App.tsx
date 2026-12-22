@@ -145,8 +145,12 @@ export function App() {
   const addProject = async () => {
     const folder = await open({ directory: true, title: "Choose a project folder" });
     if (typeof folder !== "string") return;
-    if (await api.needsSetup(folder)) setToSetUp(folder);
-    else await add(folder, false);
+    try {
+      if (await api.needsSetup(folder)) setToSetUp(folder);
+      else await add(folder, false);
+    } catch (e) {
+      setError(String(e));
+    }
   };
 
   // Keeps a new pull request draft, or its result, in view.

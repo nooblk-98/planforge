@@ -445,10 +445,10 @@ fn a_plain_folder_becomes_ready_without_committing_secrets() {
     fs::create_dir(&project).unwrap();
     fs::write(project.join("index.html"), "hi").unwrap();
     fs::write(project.join(".env"), "SECRET=1").unwrap();
-    assert!(!repo_git::ready(&project));
+    assert!(repo_git::usable(&project).unwrap().is_none());
 
     let root = repo_git::prepare(&project).unwrap();
-    assert!(repo_git::ready(&root));
+    assert!(repo_git::usable(&root).unwrap().is_some());
     let tracked = git(&root, &["ls-files"]);
     assert_eq!(tracked, ".gitignore\nindex.html\n");
     assert!(repo_git::changes(&root).unwrap().is_empty());
@@ -564,4 +564,35 @@ fn a_task_the_user_turns_down_is_not_committed() {
     assert!(seen.borrow().contains("hello.txt"));
     let branch = record(&s)["branch"].as_str().unwrap().to_owned();
     assert_eq!(git(&s.repo, &["rev-list", "--count", &branch]).trim(), "1");
+}
+
+#[test]
+fn folder_setup_stays_inside_the_chosen_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    // A repository with no commit higher up, as a failed setup of Documents left behind.
+    let outer = dir.path().join("outer");
+    let empty = outer.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    git(&outer, &["init", "-q"]);
+    fs::write(outer.join("private.txt"), "secret").unwrap();
+
+    assert!(repo_git::usable(&empty).unwrap().is_none());
+    let root = repo_git::prepare(&empty).unwrap();
+    assert_eq!(root.canonicalize().unwrap(), empty.canonicalize().unwrap());
+    assert_eq!(git(&root, &["ls-files"]).trim(), ".gitignore");
+    assert_eq!(git(&outer, &["ls-files"]), "");
+
+    // The home folder is refused outright, and a huge folder leaves nothing behind.
+    let home = std::env::var("HOME").unwrap();
+    assert!(repo_git::prepare(Path::new(&home)).is_err());
+    let big = dir.path().join("big");
+    fs::create_dir(&big).unwrap();
+    for i in 0..5001 {
+        fs::write(big.join(format!("{i}.txt")), "").unwrap();
+    }
+    assert!(repo_git::prepare(&big)
+        .unwrap_err()
+        .to_string()
+        .contains("too large"));
+    assert!(!big.join(".git").exists() && !big.join(".gitignore").exists());
 }
