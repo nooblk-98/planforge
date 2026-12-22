@@ -1,6 +1,7 @@
 # PlanForge
 
-Claude plans and reviews. OpenCode writes the code. It uses the Claude Code and OpenCode logins you already have.
+By default Claude plans and reviews and OpenCode writes the code. Claude Code, OpenCode or Codex can run any stage,
+with the logins you already have. Ask a question and it just answers; describe a change and it plans it for your approval.
 
 ## Set up on Windows
 
@@ -66,14 +67,16 @@ After a passing run, if the repository has an `origin` remote, PlanForge asks be
 asks again before it pushes the run's branch. It opens the pull request with the GitHub CLI (`gh`) if you have it.
 It never merges.
 
-### Codex instead
+### Another CLI for a stage
 
-Any stage can run on OpenAI's Codex CLI. Install it, run `codex login`, then pick it under "Agents and skills" or:
+Claude, OpenCode or Codex can run any stage. Pick it in the model picker or with:
 
     planforge agent review codex
     planforge agent work codex
 
-Plan, review and publish run in Codex's read-only sandbox, and work in its workspace-write sandbox.
+Plan, review and publish are read-only on all three: Claude gets only reading tools, Codex runs in its read-only
+sandbox, and OpenCode runs an agent that denies everything but reading. In the work stage they edit files in the
+run's own worktree and may not commit or push.
 
 ### A model for each stage
 
@@ -96,7 +99,7 @@ use `--planner`, `--coder`, `--reviewer` or `--publisher`.
 
 A skill is a folder with a `SKILL.md` that starts with a `name` and a `description`. A stage's agent is told to use
 every skill installed for it, and still has the skills you installed in Claude Code or OpenCode yourself. Claude stays
-read-only whatever a skill says, and skills with `hooks` are refused. A work skill can make OpenCode run commands,
+read-only whatever a skill says, and skills with `hooks` are refused. A work skill can make the work agent run commands,
 so read a skill before you install it.
 
 Project memory is stored in `%APPDATA%\PlanForge`. `planforge memory` shows it.

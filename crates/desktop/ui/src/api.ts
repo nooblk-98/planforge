@@ -13,7 +13,8 @@ export type Stage = {
   skills: string[];
 };
 export type Task = { title: string; instructions: string; acceptance: string[] };
-export type Plan = { summary: string; tasks: Task[] };
+export type Plan = { summary: string; tasks: Task[]; answer: string };
+export type Turn = { message: string; reply: string };
 export type Draft = { title: string; body: string };
 export type Usage = { calls: number; input_tokens: number; output_tokens: number; cost_usd: number };
 
@@ -49,8 +50,10 @@ export type Model = { id: string; name: string; detail: string };
 export type Update = { version: string; changelog: string };
 
 export const api = {
-  plan: (path: string, goal: string, test: string, setup: string) =>
-    invoke<Plan>("plan", { path, goal, test, setup }),
+  plan: (path: string, goal: string, test: string, setup: string, history: Turn[], files: string[]) =>
+    invoke<Plan>("plan", { path, goal, test, setup, history, files }),
+  projectInfo: (path: string) => invoke<{ branch: string | null; files: string[] }>("project_info", { path }),
+  openFolder: (path: string) => invoke<void>("open_folder", { path }),
   execute: () => invoke<Result>("execute"),
   draft: () => invoke<Draft>("draft"),
   publish: (draft: Draft) => invoke<{ url?: string; pushedOnly?: string }>("publish_run", { draft }),

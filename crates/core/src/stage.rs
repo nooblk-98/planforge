@@ -28,10 +28,10 @@ impl Stage {
     }
 
     /// The CLIs that can run this stage, the default first.
-    pub fn choices(self) -> [Cli; 2] {
+    pub fn choices(self) -> [Cli; 3] {
         match self {
-            Stage::Work => [Cli::OpenCode, Cli::Codex],
-            _ => [Cli::Claude, Cli::Codex],
+            Stage::Work => [Cli::OpenCode, Cli::Codex, Cli::Claude],
+            _ => [Cli::Claude, Cli::Codex, Cli::OpenCode],
         }
     }
 }

@@ -25,6 +25,15 @@ pub fn root(dir: &Path) -> Result<PathBuf> {
     ))
 }
 
+/// The files of the repository that git does not ignore, for naming one in a message.
+pub fn files(dir: &Path) -> Result<Vec<String>> {
+    let list = git(
+        dir,
+        &["ls-files", "--cached", "--others", "--exclude-standard"],
+    )?;
+    Ok(list.lines().take(5000).map(str::to_owned).collect())
+}
+
 /// Left out of the first commit when the folder has no `.gitignore` of its own.
 const IGNORE: &str =
     "# Added by PlanForge\n.env\n.env.*\n*.pem\n*.key\nnode_modules/\ntarget/\ndist/\nbuild/\n\

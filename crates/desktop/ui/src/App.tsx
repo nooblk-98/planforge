@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FileDiff, FolderPlus, PanelLeft, PanelRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStatuses } from "./agents";
-import { api, type PastRun, type Project, type Stage } from "./api";
+import { api, type PastRun, type Project, type Stage, type Turn } from "./api";
 import { Composer } from "./Composer";
 import { parseDiff, totals } from "./diff";
 import { DiffPanel } from "./DiffPanel";
@@ -75,16 +75,23 @@ export function App() {
     }
   };
 
-  const startPlan = (project: Project, goal: string, test: string, setup: string) => {
+  const startPlan = (
+    project: Project,
+    goal: string,
+    test: string,
+    setup: string,
+    files: string[],
+    history: Turn[],
+  ) => {
     tasks.current = 0;
     setSteps(freshSteps());
-    setSession({ path: project.path, goal });
+    setSession({ path: project.path, goal, history, files });
     setPast(null);
     setChanges(false);
     void act(async () => {
-      const plan = await api.plan(project.path, goal, test, setup);
+      const plan = await api.plan(project.path, goal, test, setup, history, files);
       tasks.current = plan.tasks.length;
-      setSession({ path: project.path, goal, plan });
+      setSession({ path: project.path, goal, history, files, plan });
     });
   };
 
@@ -229,7 +236,7 @@ export function App() {
           )}
           {page === "thread" && !project && (
             <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-              <h1 className="m-0 text-2xl font-semibold">Claude plans. OpenCode writes.</h1>
+              <h1 className="m-0 text-2xl font-semibold">Ask anything, or describe a change.</h1>
               <p className="m-0 text-muted-foreground">Add a folder with your code to start.</p>
               <Button variant="primary" onClick={addProject}>
                 <FolderPlus /> Add project
@@ -258,13 +265,15 @@ export function App() {
                       `${live.goal}\n\nChange requested to the plan "${live.plan?.summary}": ${feedback}`,
                       project.test,
                       project.setup,
+                      live.files,
+                      live.history,
                     )
                   }
                 />
               ) : (
                 <div className="m-auto text-center">
                   <h1 className="m-0 mb-1 text-2xl font-semibold">What should we build in {folderName(project.path)}?</h1>
-                  <p className="m-0 text-muted-foreground">You approve the plan before anything is written.</p>
+                  <p className="m-0 text-muted-foreground">Questions get an answer. For a change, you approve the plan before anything is written.</p>
                 </div>
               )}
               <div ref={end} />
@@ -302,9 +311,17 @@ export function App() {
             busy={busy}
             onStages={setStages}
             onError={setError}
-            onPlan={(p, goal, test, setup) => {
+            projects={projects}
+            onProject={openProject}
+            onAddProject={addProject}
+            onPlan={(p, goal, test, setup, files) => {
+              // A message sent under an answer carries the conversation on.
+              const chat = live?.plan && !live.plan.tasks.length ? live : null;
+              const history = chat
+                ? [...chat.history, { message: chat.goal, reply: chat.plan!.answer }]
+                : [];
               setComposing(false);
-              startPlan(p, goal, test, setup);
+              startPlan(p, goal, test, setup, files, history);
             }}
           />
         )}
