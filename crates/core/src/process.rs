@@ -76,9 +76,13 @@ fn own_group(cmd: &mut Command) {
 fn kill_tree(child: &mut Child) {
     let pid = child.id();
     #[cfg(windows)]
-    let _ = Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .output();
+    {
+        let mut taskkill = Command::new("taskkill");
+        taskkill.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        // Without this a console flashes over the desktop app.
+        own_group(&mut taskkill);
+        let _ = taskkill.output();
+    }
     #[cfg(unix)]
     let _ = Command::new("kill")
         .args(["-KILL", "--", &format!("-{pid}")])

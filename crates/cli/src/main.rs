@@ -160,19 +160,17 @@ fn main() -> Result<()> {
             let repo = git::root(&args.project)?;
             let data = memory::data_dir();
             let memory = Memory::open(&data, &repo)?;
-            let settings = Settings::load(&data)?;
-            let agent = |stage: Stage, chosen: Option<String>| -> Result<Agent> {
-                Ok(Agent {
-                    model: chosen.or_else(|| settings.models.get(&stage).cloned()),
-                    skills: skills::installed(&data, stage)?,
-                })
-            };
-            let agents = Agents {
-                plan: agent(Stage::Plan, planner)?,
-                work: agent(Stage::Work, coder)?,
-                review: agent(Stage::Review, reviewer)?,
-                publish: agent(Stage::Publish, publisher)?,
-            };
+            let mut agents = Agents::load(&data)?;
+            for (agent, chosen) in [
+                (&mut agents.plan, planner),
+                (&mut agents.work, coder),
+                (&mut agents.review, reviewer),
+                (&mut agents.publish, publisher),
+            ] {
+                if chosen.is_some() {
+                    agent.model = chosen;
+                }
+            }
             let board = Board::new(
                 [&agents.plan, &agents.work, &agents.review, &agents.publish].map(label),
             );
@@ -277,14 +275,8 @@ fn model(stage: Option<Stage>, name: Option<String>, reset: bool) -> Result<()> 
     let data = memory::data_dir();
     let mut settings = Settings::load(&data)?;
     if let Some(stage) = stage {
-        if reset {
-            settings.models.remove(&stage);
-            settings.save(&data)?;
-        } else if let Some(name) = name {
-            if stage == Stage::Work && !name.contains('/') {
-                bail!("the work model is provider/model. `opencode models` lists them.");
-            }
-            settings.models.insert(stage, name);
+        if reset || name.is_some() {
+            settings.set_model(stage, name)?;
             settings.save(&data)?;
         }
     }

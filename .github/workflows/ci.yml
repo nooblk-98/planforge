@@ -20,3 +20,23 @@ jobs:
         with:
           name: planforge-windows
           path: target/release/planforge.exe
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: crates/desktop/ui
+      - run: npm run build
+        working-directory: crates/desktop/ui
+      - run: cargo clippy -p planforge-desktop --all-targets -- -D warnings
+      - name: Build the installer
+        working-directory: crates/desktop
+        shell: bash
+        run: ./ui/node_modules/.bin/tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: planforge-desktop-windows
+          path: target/release/bundle/nsis/*-setup.exe

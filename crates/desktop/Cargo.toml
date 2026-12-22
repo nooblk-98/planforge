@@ -1,0 +1,15 @@
+[package]
+name = "planforge-desktop"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+planforge-core = { path = "../core" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

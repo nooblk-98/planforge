@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes a GitHub release with the Windows exe whenever main carries a version
+# Publishes a GitHub release with the Windows app and CLI whenever main carries a version
 # that has no release yet. To release, raise `version` in the root Cargo.toml.
 on:
   push:
@@ -49,6 +49,20 @@ jobs:
           RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --release --locked
 
+      - uses: actions/setup-node@v4
+        if: steps.version.outputs.tag
+        with:
+          node-version: 22
+
+      - name: Build the desktop installer
+        if: steps.version.outputs.tag
+        working-directory: crates/desktop
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          npm ci --prefix ui
+          ./ui/node_modules/.bin/tauri build -- --locked
+
       - name: Publish release
         if: steps.version.outputs.tag
         env:
@@ -56,9 +70,11 @@ jobs:
         run: |
           mkdir dist
           cp target/release/planforge.exe README.md THIRD_PARTY_NOTICES.md dist/
+          cp target/release/bundle/nsis/*-setup.exe "dist/PlanForge-$TAG-windows-x64-setup.exe"
           cd dist
           ./planforge.exe --version
           7z a "planforge-$TAG-windows-x64.zip" planforge.exe README.md THIRD_PARTY_NOTICES.md
-          sha256sum planforge.exe "planforge-$TAG-windows-x64.zip" > SHA256SUMS.txt
-          gh release create "$TAG" planforge.exe "planforge-$TAG-windows-x64.zip" SHA256SUMS.txt \
+          sha256sum planforge.exe "planforge-$TAG-windows-x64.zip" "PlanForge-$TAG-windows-x64-setup.exe" > SHA256SUMS.txt
+          gh release create "$TAG" "PlanForge-$TAG-windows-x64-setup.exe" planforge.exe \
+            "planforge-$TAG-windows-x64.zip" SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "PlanForge $TAG" --generate-notes

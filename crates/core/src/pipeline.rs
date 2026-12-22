@@ -82,6 +82,13 @@ pub struct Finished {
     pub lessons: Vec<String>,
 }
 
+impl Finished {
+    /// Everything the run committed.
+    pub fn diff(&self) -> Result<String> {
+        git::diff_since(&self.worktree, &self.base_commit)
+    }
+}
+
 pub struct Pipeline<'a> {
     pub claude: Claude,
     pub opencode: OpenCode,

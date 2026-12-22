@@ -6,6 +6,8 @@ Both run as the user's installed CLIs with their existing sign-ins.
 ## Layout
 - `crates/core`: the engine. No UI code.
 - `crates/cli`: thin command-line front end.
+- `crates/desktop`: Tauri app over the same engine. React UI in `ui/`. Plain `cargo` commands skip it; after changing
+  it, run `npm run build` in `ui/`, then `cargo clippy -p planforge-desktop -- -D warnings`.
 - `MEMORY.md`: decisions, facts and status. Read it first and keep it current.
 - `docs/SCOPE.md`: what is in and out of scope.
 - `docs/ROADMAP.md`: what is built and what comes next. Update it when a phase changes.

@@ -21,6 +21,23 @@ impl OpenCode {
             .to_owned())
     }
 
+    /// The `provider/model` names the user's OpenCode can use.
+    pub fn models(&self) -> Result<Vec<String>> {
+        let mut cmd = Command::new(&self.binary);
+        cmd.arg("models");
+        let out = process::run(cmd, "", Duration::from_secs(60))?;
+        if !out.success {
+            bail!("opencode models failed: {}", out.stderr.trim());
+        }
+        Ok(out
+            .stdout
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.contains('/') && !line.contains(' '))
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// Lets OpenCode edit files in `dir` and returns its closing message.
     /// What the call spent is added to `usage`, even when it fails.
     /// `agent.model` is `provider/model`, for example `opencode-go/glm-5.2`.
