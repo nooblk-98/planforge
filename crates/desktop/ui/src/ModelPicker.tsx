@@ -34,6 +34,20 @@ export function ModelPicker({ stage, statuses, onStages, onError, label, variant
     }
   };
 
+  const think = async (effort: string | null) => {
+    try {
+      onStages(await api.setEffort(stage.stage, effort));
+      onError("");
+    } catch (e) {
+      onError(String(e));
+    }
+  };
+
+  // The chosen model's levels, or for any other name those every model has.
+  const efforts =
+    models?.find((m) => m.id === stage.model)?.efforts ??
+    (models ?? []).map((m) => m.efforts).reduce((all, one) => all.filter((e) => one.includes(e)), models?.[0]?.efforts ?? []);
+
   const needle = query.trim().toLowerCase();
   const shown = (models ?? []).filter((m) => `${m.id} ${m.name} ${m.detail}`.toLowerCase().includes(needle));
   const selected = cli === stage.cli ? stage.model : undefined;
@@ -69,6 +83,7 @@ export function ModelPicker({ stage, statuses, onStages, onError, label, variant
           <Button variant={variant} size="sm" className="max-w-56">
             {label && <span className="text-foreground">{label}</span>}
             <span className="truncate font-normal">{stage.model ?? CLI_NAMES[stage.cli]}</span>
+            {stage.effort && <span className="font-normal text-muted-foreground">{stage.effort}</span>}
             {stage.skills.length > 0 && label && (
               <span className="rounded-full bg-accent px-1.5 text-[10px]">{stage.skills.length}</span>
             )}
@@ -78,7 +93,7 @@ export function ModelPicker({ stage, statuses, onStages, onError, label, variant
       />
       <Popover.Portal>
         <Popover.Positioner sideOffset={6} align="start" className="z-50">
-          <Popover.Popup className="flex h-80 w-[26rem] overflow-hidden rounded-xl border bg-popover shadow-xl outline-none">
+          <Popover.Popup className="flex h-96 w-[28rem] overflow-hidden rounded-xl border bg-popover shadow-xl outline-none">
             <div className="flex w-28 shrink-0 flex-col gap-0.5 border-r bg-muted p-1.5">
               {stage.choices.map((c) => (
                 <button
@@ -121,6 +136,33 @@ export function ModelPicker({ stage, statuses, onStages, onError, label, variant
                 {needle && !shown.some((m) => m.id === query.trim()) &&
                   row(query.trim(), `Use “${query.trim()}”`, "A model name that is not in the list")}
               </div>
+              {cli === stage.cli && models && (
+                <div className="border-t px-2.5 py-2">
+                  <p className="m-0 mb-1 text-xs font-medium text-muted-foreground">Thinking</p>
+                  {efforts.length || stage.effort ? (
+                    <div className="flex flex-wrap gap-1">
+                      {[null, ...efforts].map((level) => (
+                        <button
+                          key={level ?? ""}
+                          type="button"
+                          aria-pressed={stage.effort === level}
+                          onClick={() => void think(level)}
+                          className={cn(
+                            "h-6 rounded-md border px-2 text-xs",
+                            stage.effort === level ? "border-primary bg-primary text-white" : "hover:bg-accent",
+                          )}
+                        >
+                          {level ?? "default"}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="m-0 text-xs text-muted-foreground">
+                      {stage.model ? "This model has no thinking levels." : "Pick a model to choose its thinking level."}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </Popover.Popup>
         </Popover.Positioner>

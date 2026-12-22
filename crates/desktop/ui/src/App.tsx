@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FileDiff, FolderPlus, PanelLeft, PanelRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStatuses } from "./agents";
-import { api, type PastRun, type Project, type Stage, type Turn } from "./api";
+import { api, type Approval, type PastRun, type Permission, type Project, type Stage, type Turn } from "./api";
 import { Composer } from "./Composer";
 import { parseDiff, totals } from "./diff";
 import { DiffPanel } from "./DiffPanel";
@@ -39,6 +39,8 @@ export function App() {
   const [theme, setTheme] = useTheme();
   const { statuses, refresh: refreshStatuses } = useStatuses();
   const updater = useUpdate();
+  const [permission, setPermission] = useState<Permission>("auto");
+  const [approval, setApproval] = useState<Approval | null>(null);
   const tasks = useRef(0);
   const end = useRef<HTMLDivElement>(null);
 
@@ -56,7 +58,12 @@ export function App() {
     const stop = listen<RunEvent>("run-event", ({ payload }) =>
       setSteps((current) => apply(current, payload, tasks.current)),
     );
-    return () => void stop.then((unlisten) => unlisten());
+    const stopApprovals = listen<Approval>("approval", ({ payload }) => setApproval(payload));
+    api.permission().then(setPermission, () => {});
+    return () => {
+      void stop.then((unlisten) => unlisten());
+      void stopApprovals.then((unlisten) => unlisten());
+    };
   }, [refresh]);
 
   /** Runs one agent action. Only one at a time, and a failure marks the running stage. */
@@ -71,6 +78,7 @@ export function App() {
       setError(String(e));
     } finally {
       setBusy(false);
+      setApproval(null);
       await refresh().catch(() => {});
     }
   };
@@ -92,6 +100,14 @@ export function App() {
       const plan = await api.plan(project.path, goal, test, setup, history, files);
       tasks.current = plan.tasks.length;
       setSession({ path: project.path, goal, history, files, plan });
+      if (permission !== "uninterrupted" || !plan.tasks.length) return;
+      const approved = { path: project.path, goal, history, files, plan, approved: true };
+      setSession(approved);
+      const result = await api.execute();
+      setSession({ ...approved, result });
+      setChanges(true);
+      // Writing the pull request sends nothing. Pushing it still takes a click.
+      if (result.canPublish) setSession({ ...approved, result, draft: await api.draft() });
     });
   };
 
@@ -135,8 +151,8 @@ export function App() {
 
   // Keeps a new pull request draft, or its result, in view.
   useEffect(() => {
-    if (session?.draft || session?.published) end.current?.scrollIntoView({ block: "end" });
-  }, [!!session?.draft, !!session?.published]);
+    if (session?.draft || session?.published || approval) end.current?.scrollIntoView({ block: "end" });
+  }, [!!session?.draft, !!session?.published, approval]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -156,7 +172,7 @@ export function App() {
   const project = projects.find((p) => p.path === selected) ?? null;
   // The run on screen belongs to one project; "New" shows an empty thread instead.
   const live = !past && !composing && session?.path === selected ? session : null;
-  const diff = live?.result?.diff;
+  const diff = approval?.diff ?? live?.result?.diff;
   const files = useMemo(() => (diff ? parseDiff(diff) : []), [diff]);
   const sum = totals(files);
 
@@ -259,6 +275,12 @@ export function App() {
                   }}
                   onAct={act}
                   onChanges={() => setChanges(true)}
+                  approval={approval}
+                  onAnswer={(approve) => {
+                    setApproval(null);
+                    setChanges(false);
+                    void api.answerStep(approve);
+                  }}
                   onRevise={(feedback) =>
                     startPlan(
                       project,
@@ -312,6 +334,11 @@ export function App() {
             onStages={setStages}
             onError={setError}
             projects={projects}
+            permission={permission}
+            onPermission={(level) => {
+              setPermission(level);
+              void api.setPermission(level).catch((e) => setError(String(e)));
+            }}
             onProject={openProject}
             onAddProject={addProject}
             onPlan={(p, goal, test, setup, files) => {

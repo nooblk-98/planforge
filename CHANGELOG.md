@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+- Permission levels: Manual asks before the plan runs and before each task is committed, Auto (the default) asks
+  once for the plan, Uninterrupted plans and runs without asking. Pushing always asks. Command line: `--mode`.
+- Choose how hard each stage thinks (low, medium, high and up) in the model picker, from the levels your Claude
+  Code, OpenCode or Codex lists for that model. In the command line: `planforge effort plan high`.
+
 ## 0.7.0
 - Ask a question or say hello and get an answer. Only a change goes through plan, work, review and publish.
 - Claude, OpenCode and Codex can each run any of the four stages.

@@ -10,12 +10,15 @@ export type Stage = {
   cli: Cli;
   choices: Cli[];
   model: string | null;
+  effort: string | null;
   skills: string[];
 };
 export type Task = { title: string; instructions: string; acceptance: string[] };
 export type Plan = { summary: string; tasks: Task[]; answer: string };
 export type Turn = { message: string; reply: string };
 export type Draft = { title: string; body: string };
+export type Permission = "manual" | "auto" | "uninterrupted";
+export type Approval = { task: number; title: string; diff: string };
 export type Usage = { calls: number; input_tokens: number; output_tokens: number; cost_usd: number };
 
 export type PastRun = {
@@ -46,7 +49,7 @@ export type Status = {
   detail: string;
   version: string | null;
 };
-export type Model = { id: string; name: string; detail: string };
+export type Model = { id: string; name: string; detail: string; efforts: string[] };
 export type Update = { version: string; changelog: string };
 
 export const api = {
@@ -71,6 +74,10 @@ export const api = {
   setModel: (stage: StageName, model: string | null) => invoke<Stage[]>("set_model", { stage, model }),
   addSkill: (stages: StageName[], source: string) => invoke<Stage[]>("add_skill", { stages, source }),
   removeSkill: (stage: StageName, name: string) => invoke<Stage[]>("remove_skill", { stage, name }),
+  answerStep: (approve: boolean) => invoke<void>("answer_step", { approve }),
+  permission: () => invoke<Permission>("permission"),
+  setPermission: (level: Permission) => invoke<void>("set_permission", { level }),
+  setEffort: (stage: StageName, effort: string | null) => invoke<Stage[]>("set_effort", { stage, effort }),
   models: (cli: Cli) => invoke<Model[]>("models", { cli }),
   status: (cli: Cli) => invoke<Status>("status", { cli }),
   checkUpdate: () => invoke<Update | null>("check_update"),

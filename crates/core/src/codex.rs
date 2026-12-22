@@ -1,5 +1,10 @@
 //! OpenAI's Codex CLI, using the login from `codex login`. It can run any stage.
-use crate::{account::Model, process, usage::Usage};
+use crate::{
+    account::{sorted_efforts, Model},
+    process,
+    stage::Agent,
+    usage::Usage,
+};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::fs;
@@ -70,6 +75,14 @@ impl Codex {
                 Some(Model {
                     name: m["display_name"].as_str().unwrap_or(&id).to_owned(),
                     detail: m["description"].as_str().unwrap_or("").to_owned(),
+                    efforts: sorted_efforts(
+                        m["supported_reasoning_levels"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|r| r["effort"].as_str().map(str::to_owned))
+                            .collect(),
+                    ),
                     id,
                 })
             })
@@ -80,7 +93,7 @@ impl Codex {
     pub fn ask(
         &self,
         dir: &Path,
-        model: Option<&str>,
+        agent: &Agent,
         prompt: &str,
         schema: &Value,
         usage: &mut Usage,
@@ -93,7 +106,7 @@ impl Codex {
         cmd.args(["exec", "--sandbox", "read-only", "--ignore-user-config"])
             .arg("--output-schema")
             .arg(&file);
-        let answer = self.run(cmd, dir, model, prompt, usage);
+        let answer = self.run(cmd, dir, agent, prompt, usage);
         let _ = fs::remove_file(&file);
         answer
     }
@@ -102,27 +115,30 @@ impl Codex {
     pub fn code(
         &self,
         dir: &Path,
-        model: Option<&str>,
+        agent: &Agent,
         prompt: &str,
         usage: &mut Usage,
     ) -> Result<String> {
         let mut cmd = self.command();
         cmd.args(["exec", "--sandbox", "workspace-write"]);
-        self.run(cmd, dir, model, prompt, usage)
+        self.run(cmd, dir, agent, prompt, usage)
     }
 
     fn run(
         &self,
         mut cmd: Command,
         dir: &Path,
-        model: Option<&str>,
+        agent: &Agent,
         prompt: &str,
         usage: &mut Usage,
     ) -> Result<String> {
         cmd.current_dir(dir)
             .args(["--json", "--ephemeral", "--color", "never"]);
-        if let Some(model) = model {
+        if let Some(model) = &agent.model {
             cmd.args(["--model", model]);
+        }
+        if let Some(effort) = &agent.effort {
+            cmd.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
         }
         // `-` reads the prompt from stdin.
         cmd.arg("-");

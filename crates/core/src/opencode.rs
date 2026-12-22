@@ -1,5 +1,11 @@
 //! OpenCode as the coder, using the provider login from `opencode auth login`.
-use crate::{account::Model, process, skills::SkillSet, stage::Agent, usage::Usage};
+use crate::{
+    account::{sorted_efforts, Model},
+    process,
+    skills::SkillSet,
+    stage::Agent,
+    usage::Usage,
+};
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -33,25 +39,12 @@ impl OpenCode {
     /// The `provider/model` names the user's OpenCode can use.
     pub fn models(&self) -> Result<Vec<Model>> {
         let mut cmd = Command::new(&self.binary);
-        cmd.arg("models");
+        cmd.args(["models", "--verbose"]);
         let out = process::run(cmd, "", Duration::from_secs(60))?;
         if !out.success {
             bail!("opencode models failed: {}", out.stderr.trim());
         }
-        Ok(out
-            .stdout
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.contains(' '))
-            .filter_map(|line| {
-                let (provider, name) = line.split_once('/')?;
-                Some(Model {
-                    id: line.to_owned(),
-                    name: name.to_owned(),
-                    detail: provider.to_owned(),
-                })
-            })
-            .collect())
+        Ok(parse_models(&out.stdout))
     }
 
     /// Asks a question about `dir` with every tool but reading denied, and returns the reply.
@@ -102,6 +95,9 @@ impl OpenCode {
         if let Some(model) = &agent.model {
             cmd.args(["--model", model]);
         }
+        if let Some(effort) = &agent.effort {
+            cmd.args(["--variant", effort]);
+        }
         usage.calls += 1;
         let out = process::run(cmd, prompt, self.timeout)?;
         let (text, error) = parse_events(&out.stdout, usage);
@@ -116,6 +112,38 @@ impl OpenCode {
         }
         Ok(text)
     }
+}
+
+/// `opencode models --verbose` prints each `provider/model` followed by its details
+/// as indented JSON, whose `variants` are the reasoning efforts.
+fn parse_models(text: &str) -> Vec<Model> {
+    let mut models: Vec<Model> = Vec::new();
+    let mut json = String::new();
+    for line in text.lines().map(str::trim_end) {
+        if !json.is_empty() || line == "{" {
+            json += line;
+            json.push('\n');
+            if line == "}" {
+                let details: Value = serde_json::from_str(&json).unwrap_or_default();
+                if let (Some(model), Some(variants)) =
+                    (models.last_mut(), details["variants"].as_object())
+                {
+                    model.efforts = sorted_efforts(variants.keys().cloned().collect());
+                }
+                json.clear();
+            }
+        } else if !line.contains(' ') {
+            if let Some((provider, name)) = line.split_once('/') {
+                models.push(Model {
+                    id: line.to_owned(),
+                    name: name.to_owned(),
+                    detail: provider.to_owned(),
+                    efforts: Vec::new(),
+                });
+            }
+        }
+    }
+    models
 }
 
 /// Reads the stored credentials section of `opencode auth list`. Keys from environment
@@ -229,6 +257,17 @@ fn parse_events(stdout: &str, usage: &mut Usage) -> (String, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_models_and_their_variants() {
+        let text = "opencode/a\n{\n  \"url\": \"x/y\",\n  \"variants\": {\n    \"max\": {},\n    \
+                    \"low\": {}\n  }\n}\nopencode-go/b\n";
+        let models = parse_models(text);
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].efforts, ["low", "max"]);
+        assert_eq!(models[1].id, "opencode-go/b");
+        assert!(models[1].efforts.is_empty());
+    }
 
     #[test]
     fn counts_stored_sign_ins_only() {

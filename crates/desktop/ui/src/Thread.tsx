@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
-import { api, CLI_NAMES, type PastRun, type Plan, type Stage, type Turn } from "./api";
+import { api, CLI_NAMES, type Approval, type PastRun, type Plan, type Stage, type Turn } from "./api";
 import type { Session } from "./session";
 import { STAGES, TITLES, type Steps } from "./steps";
 import { Button, cn, CopyButton, Dot, Input, Spinner } from "./ui";
@@ -79,6 +79,7 @@ function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
               </span>
               <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                 {agent && CLI_NAMES[agent.cli]} · {agent?.model ?? "default"}
+                {agent?.effort && ` · ${agent.effort}`}
               </span>
               <span className="text-xs text-muted-foreground">{step.state === "done" ? "" : step.detail}</span>
               <span className="w-9 text-right text-xs text-muted-foreground tabular-nums">
@@ -162,9 +163,11 @@ type LiveProps = {
   onAct: (work: () => Promise<void>) => Promise<void>;
   onChanges: () => void;
   onRevise: (feedback: string) => void;
+  approval: Approval | null;
+  onAnswer: (approve: boolean) => void;
 };
 
-export function Live({ session, steps, stages, busy, onSession, onAct, onChanges, onRevise }: LiveProps) {
+export function Live({ session, steps, stages, busy, onSession, onAct, onChanges, onRevise, approval, onAnswer }: LiveProps) {
   const { plan, result, draft, published } = session;
   const [saved, setSaved] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -225,6 +228,25 @@ export function Live({ session, steps, stages, busy, onSession, onAct, onChanges
             </form>
           )}
         </PlanCard>
+      )}
+      {approval && (
+        <div className={cn(CARD, "border-warning/50")}>
+          <h3 className="m-0 mb-1 text-sm font-semibold">
+            Task {approval.task} is ready: {approval.title}
+          </h3>
+          <p className="mt-0 mb-3 text-sm text-muted-foreground">
+            It passed its checks. Approve to commit it, or stop the run and leave the changes uncommitted.
+          </p>
+          <div className="flex gap-2">
+            <Button variant="primary" onClick={() => onAnswer(true)}>
+              Approve
+            </Button>
+            <Button onClick={onChanges}>See changes</Button>
+            <Button variant="ghost" onClick={() => onAnswer(false)}>
+              Stop run
+            </Button>
+          </div>
+        </div>
       )}
       {result && (
         <>
