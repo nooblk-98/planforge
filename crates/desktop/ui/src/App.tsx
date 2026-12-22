@@ -26,7 +26,7 @@ import { addLine, apply, feedLine, freshSteps, settle, type Line, type RunEvent,
 import { Live, Past } from "./Thread";
 import { Button, Dialog } from "./ui";
 import { useUpdate } from "./update";
-import { folderName, titleOf, useTheme } from "./util";
+import { projectName, titleOf, useTheme } from "./util";
 
 type Page = "thread" | "projects" | "settings";
 
@@ -140,6 +140,11 @@ export function App() {
       const plan = await api.plan(project.path, goal, test, setup, history, files, followUp);
       tasks.current = plan.tasks.length;
       setSession({ ...asked, plan });
+      // "Run it" needs no plan to approve, except when every step is to be asked about.
+      if (plan.action === "test" && permission !== "manual") {
+        setSession({ ...asked, plan, tried: await api.testProject() });
+        return;
+      }
       if (permission !== "uninterrupted" || !plan.tasks.length) return;
       const approved = { ...asked, plan, approved: true };
       setSession(approved);
@@ -277,6 +282,17 @@ export function App() {
             openRun(path, run);
           }}
           onUpdate={() => setUpdating(true)}
+          onChanged={() => void refresh().catch((e) => setError(String(e)))}
+          onError={setError}
+          onNewIn={(path) => {
+            openProject(path);
+            setComposing(true);
+          }}
+          onCloseChat={() => {
+            setSession(null);
+            setComposing(true);
+          }}
+          onDeleted={(branch) => setPast((current) => (current?.branch === branch ? null : current))}
         />
       )}
 
@@ -288,7 +304,7 @@ export function App() {
             </Button>
             <h2 className="m-0 truncate text-sm font-semibold">{titleOf(past?.goal ?? live?.goal ?? "New run")}</h2>
             <span className="truncate rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground" title={project.path}>
-              {folderName(project.path)}
+              {projectName(project)}
             </span>
             <span className="flex-1" />
             <Button
@@ -383,7 +399,7 @@ export function App() {
                 />
               ) : (
                 <div className="m-auto text-center">
-                  <h1 className="m-0 mb-1 text-2xl font-semibold">What should we build in {folderName(project.path)}?</h1>
+                  <h1 className="m-0 mb-1 text-2xl font-semibold">What should we build in {projectName(project)}?</h1>
                   <p className="m-0 text-muted-foreground">Questions get an answer. For a change, you approve the plan before anything is written.</p>
                 </div>
               )}

@@ -35,6 +35,18 @@ impl Stage {
         }
     }
 
+    /// The instructions a stage's agent gets unless the user writes their own. The goal,
+    /// task or diff, and the rules that keep a run safe, are added after them.
+    pub fn default_prompt(self) -> &'static str {
+        match self {
+            Stage::Plan => PLAN_PROMPT,
+            Stage::Work => "Do this one task in the current directory. Change only what it needs.",
+            Stage::Review => REVIEW_PROMPT,
+            Stage::Test => TEST_PROMPT,
+            Stage::Publish => PUBLISH_PROMPT,
+        }
+    }
+
     /// The CLIs that can run this stage, the default first.
     pub fn choices(self) -> [Cli; 3] {
         match self {
@@ -43,6 +55,37 @@ impl Stage {
         }
     }
 }
+
+const PLAN_PROMPT: &str = "Plan this change to the repository in the current directory, or answer if no change is asked for.\n\
+First decide what the message is. A greeting, a question, a request to explain or look something up, or anything \
+else that needs no file to change is not a task: put your reply to the user in `answer`, in plain conversational \
+text, and leave `tasks` empty. Read only what the reply needs.\n\
+If the user asks to run, start, check or try the project, set `action` to `test`, leave `tasks` empty and say in \
+`answer`, in one sentence, that it is being run now: an agent that can run commands does that.\n\
+If the user asks to merge, apply or bring the last result into their folder, or to commit, set `action` to `apply` \
+or `commit`, leave `tasks` empty and say in `answer` what the button under your reply will do. Never plan git \
+commands as tasks.\n\
+Otherwise leave `answer` empty and read the code. If the change is small and clear, such as a few lines in one or \
+two files, set `direct` to true with one task: you will make it yourself. For anything larger set `direct` to false \
+and split it into the fewest small tasks that can each be coded, tested and reviewed alone, in order. Another model \
+writes the code and sees only one task at a time, so give each task exact file paths, function names and behaviour. \
+Acceptance items must be checkable.";
+
+const REVIEW_PROMPT: &str = "Review this diff against its task. Approve only if every acceptance item is met and \
+there is no bug, security problem or unrelated change. Ignore style preferences. If you reject it, give exact fixes \
+with file paths.";
+
+const TEST_PROMPT: &str =
+    "Try the app in the current directory the way its user would. Run it for real: start it, \
+open the page or call it, and run the tests the project has.";
+
+const PUBLISH_PROMPT: &str =
+    "Write the pull request for this change: a short title, and a Markdown body that says \
+what changed and why. Claim nothing the diff does not show.";
+
+/// How many times Review or Test may send work back, unless the user chose.
+pub const DEFAULT_ROUNDS: u32 = 3;
+pub const MAX_ROUNDS: u32 = 10;
 
 /// How often a run stops for the user. Publishing always asks, at every level.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +150,10 @@ pub struct Agents {
     pub review: Agent,
     pub test: Agent,
     pub publish: Agent,
+    /// How many times Review or Test may send work back to be fixed.
+    pub rounds: u32,
+    /// Instructions the user wrote in place of a stage's defaults.
+    pub prompts: BTreeMap<Stage, String>,
 }
 
 impl Default for Agents {
@@ -117,6 +164,8 @@ impl Default for Agents {
             review: Agent::new(Stage::Review),
             test: Agent::new(Stage::Test),
             publish: Agent::new(Stage::Publish),
+            rounds: DEFAULT_ROUNDS,
+            prompts: BTreeMap::new(),
         }
     }
 }
@@ -130,6 +179,12 @@ impl Agents {
             &self.test,
             &self.publish,
         ]
+    }
+
+    pub fn prompt(&self, stage: Stage) -> &str {
+        self.prompts
+            .get(&stage)
+            .map_or_else(|| stage.default_prompt(), String::as_str)
     }
 
     /// Each stage with its saved model and every skill installed for it.
@@ -149,6 +204,8 @@ impl Agents {
             review: agent(Stage::Review)?,
             test: agent(Stage::Test)?,
             publish: agent(Stage::Publish)?,
+            rounds: settings.rounds(),
+            prompts: settings.prompts,
         })
     }
 }
@@ -164,6 +221,10 @@ pub struct Settings {
     pub permission: Permission,
     #[serde(default)]
     pub clis: BTreeMap<Stage, Cli>,
+    #[serde(default)]
+    pub rounds: Option<u32>,
+    #[serde(default)]
+    pub prompts: BTreeMap<Stage, String>,
 }
 
 impl Settings {
@@ -241,6 +302,22 @@ impl Settings {
             }
         }
         Ok(())
+    }
+
+    pub fn rounds(&self) -> u32 {
+        self.rounds.unwrap_or(DEFAULT_ROUNDS).clamp(1, MAX_ROUNDS)
+    }
+
+    /// The user's own instructions for a stage, or the default again with `None`.
+    pub fn set_prompt(&mut self, stage: Stage, prompt: Option<String>) {
+        match prompt.map(|p| p.trim().to_owned()) {
+            Some(prompt) if !prompt.is_empty() && prompt != stage.default_prompt() => {
+                self.prompts.insert(stage, prompt);
+            }
+            _ => {
+                self.prompts.remove(&stage);
+            }
+        }
     }
 
     pub fn save(&self, data: &Path) -> Result<()> {

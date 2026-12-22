@@ -46,7 +46,11 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
   `model_reasoning_effort`, `--variant`). Permission levels: manual, auto (default), uninterrupted. Push always asks.
 
 - Test stage between review and publish (owner, 2026-12-22): the agent runs the app in the worktree and ends with
-  `RESULT: PASS` or `FAIL`; one fix round; skipped for `direct` changes; never fails the run.
+  `RESULT: PASS` or `FAIL`; looped fixes; skipped for `direct` changes; never fails the run.
+
+- Review and Test loop back to Work up to `rounds` (Settings, default 3). Stage instructions are editable
+  (`settings.prompts`); goal, diff and safety lines are appended by the engine (owner, 2026-12-22).
+- Publish means commit (merge into their folder), push, or pull request (owner).
 
 ## Facts worth keeping
 - `claude -p` and the Agent SDK draw on the plan's normal limits when signed in with a plan. Anthropic announced and then

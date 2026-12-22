@@ -3,7 +3,7 @@ import { FolderOpen, Plus, Search as Icon, Settings } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { PastRun, Project } from "./api";
 import { cn, Dot } from "./ui";
-import { folderName, titleOf } from "./util";
+import { projectName, titleOf } from "./util";
 
 type Entry = { key: string; icon: ReactNode; title: string; hint: string; run: () => void };
 
@@ -32,7 +32,7 @@ export function Search(props: Props) {
     ...props.projects.map((p) => ({
       key: p.path,
       icon: <FolderOpen />,
-      title: folderName(p.path),
+      title: projectName(p),
       hint: p.path,
       run: () => props.onProject(p.path),
     })),
@@ -41,7 +41,7 @@ export function Search(props: Props) {
         key: run.branch,
         icon: <Dot tone={run.outcome === "passed" ? "success" : "error"} />,
         title: titleOf(run.goal),
-        hint: folderName(p.path),
+        hint: projectName(p),
         run: () => props.onRun(p.path, run),
       })),
     ),

@@ -41,3 +41,6 @@ export const ago = (branch: string, now = Date.now()) => {
 
 /** The goal as a one-line title, without any change requested afterwards. */
 export const titleOf = (goal: string) => goal.split("\n")[0];
+
+/** The name the user gave a project, or else its folder's. */
+export const projectName = (project: { path: string; name?: string | null }) => project.name || folderName(project.path);

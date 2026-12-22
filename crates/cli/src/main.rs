@@ -269,6 +269,20 @@ fn main() -> Result<()> {
             let plan = plan?;
             if plan.tasks.is_empty() {
                 println!("\n{}", plan.answer);
+                if plan.action == "test" {
+                    let tried = pipeline.check_app(&goal);
+                    board.stop(tried.is_ok());
+                    let tried = tried?;
+                    println!(
+                        "\n{}\n{}",
+                        if tried.passed {
+                            "It works."
+                        } else {
+                            "It did NOT pass."
+                        },
+                        tried.report
+                    );
+                }
                 if plan.action == "commit" && confirm("Commit the changes in your folder?")? {
                     git::commit_all(&pipeline.repo, &goal)?;
                 }

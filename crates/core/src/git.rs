@@ -381,6 +381,18 @@ pub fn current_branch(repo: &Path) -> Result<Option<String>> {
     Ok((!name.is_empty()).then_some(name))
 }
 
+/// Removes a worktree of PlanForge's, and its branch when one is named.
+pub fn remove_worktree(repo: &Path, path: &Path, branch: Option<&str>) -> Result<()> {
+    git(
+        repo,
+        &["worktree", "remove", "--force", &path.to_string_lossy()],
+    )?;
+    if let Some(branch) = branch {
+        git(repo, &["branch", "-q", "-D", branch])?;
+    }
+    Ok(())
+}
+
 /// Where a run started, kept as a ref that belongs to its worktree alone.
 const BASE: &str = "refs/worktree/planforge-base";
 

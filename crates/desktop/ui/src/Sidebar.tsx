@@ -1,10 +1,25 @@
-import { ArrowUpCircle, ChevronRight, Folder, GalleryVerticalEnd, Plus, Search, Settings } from "lucide-react";
-import type { ReactNode } from "react";
-import type { PastRun, Project } from "./api";
+import {
+  ArrowUpCircle,
+  ChevronRight,
+  Copy,
+  Folder,
+  FolderOpen,
+  GalleryVerticalEnd,
+  Pencil,
+  Plus,
+  Search,
+  Settings,
+  SquarePen,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { api, type PastRun, type Project } from "./api";
+import { RowMenu } from "./RowMenu";
 import type { Session } from "./session";
-import { cn, Dot } from "./ui";
+import { Button, cn, Dialog, Dot, Input } from "./ui";
 import type { Updater } from "./update";
-import { ago, folderName, titleOf } from "./util";
+import { ago, projectName, titleOf } from "./util";
 
 type Props = {
   projects: Project[];
@@ -21,7 +36,19 @@ type Props = {
   onProject: (path: string) => void;
   onRun: (path: string, run: PastRun | null) => void;
   onUpdate: () => void;
+  /** Read the list again after it was changed. */
+  onChanged: () => void;
+  onError: (error: string) => void;
+  /** Start an empty chat in a project. */
+  onNewIn: (path: string) => void;
+  /** Put away the chat on screen. */
+  onCloseChat: () => void;
+  onDeleted: (branch: string) => void;
 };
+
+type Asking =
+  | { kind: "rename"; title: string; value: string; save: (value: string) => Promise<void> }
+  | { kind: "delete"; title: string; detail: string; confirm: string; run: () => Promise<void> };
 
 function Item(props: { icon: ReactNode; label: string; hint?: string; active?: boolean; onClick: () => void }) {
   return (
@@ -42,6 +69,12 @@ function Item(props: { icon: ReactNode; label: string; hint?: string; active?: b
 
 export function Sidebar(props: Props) {
   const { projects, session, past, busy, updater } = props;
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const done = (work: Promise<unknown>) => {
+    setAsking(null);
+    void work.then(props.onChanged, (e) => props.onError(String(e)));
+  };
+  const copy = (text: string) => void navigator.clipboard.writeText(text);
   return (
     <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r bg-sidebar p-2">
       <div className="flex items-center gap-2 px-2.5 pt-1 pb-3 text-sm font-semibold">
@@ -60,35 +93,103 @@ export function Sidebar(props: Props) {
           );
           return (
             <div key={project.path} className="mb-1">
-              <button
-                type="button"
-                title={project.path}
-                onClick={() => props.onProject(project.path)}
-                className="flex h-7 w-full items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-hover"
+              <RowMenu
+                actions={[
+                  { label: "New chat", icon: <SquarePen />, run: () => props.onNewIn(project.path) },
+                  {
+                    label: "Open folder",
+                    icon: <FolderOpen />,
+                    run: () => void api.openFolder(project.path).catch((e) => props.onError(String(e))),
+                  },
+                  { label: "Copy path", icon: <Copy />, run: () => copy(project.path) },
+                  {
+                    label: "Rename",
+                    icon: <Pencil />,
+                    run: () =>
+                      setAsking({
+                        kind: "rename",
+                        title: "Rename project",
+                        value: projectName(project),
+                        save: (name) => api.renameProject(project.path, name),
+                      }),
+                  },
+                  {
+                    label: "Remove project",
+                    icon: <Trash2 />,
+                    danger: true,
+                    run: () =>
+                      setAsking({
+                        kind: "delete",
+                        title: `Remove ${projectName(project)}?`,
+                        detail: "It leaves this list. Your folder and its files stay as they are.",
+                        confirm: "Remove",
+                        run: () => api.removeProject(project.path),
+                      }),
+                  },
+                ]}
               >
-                <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
-                <Folder className="size-3.5" />
-                <span className="truncate">{folderName(project.path)}</span>
-              </button>
+                <button
+                  type="button"
+                  title={project.path}
+                  onClick={() => props.onProject(project.path)}
+                  className="flex h-7 w-full items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-hover"
+                >
+                  <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
+                  <Folder className="size-3.5" />
+                  <span className="truncate">{projectName(project)}</span>
+                </button>
+              </RowMenu>
               {open && (
                 <div className="ml-3.5 flex flex-col gap-px border-l pl-1.5">
                   {session?.path === project.path && (
-                    <Thread
-                      title={titleOf(session.goal)}
-                      tone={busy ? "running" : session.result ? "success" : "idle"}
-                      active={props.page === "thread" && !past}
-                      onClick={() => props.onRun(project.path, null)}
-                    />
+                    <RowMenu actions={[{ label: "Close chat", icon: <X />, run: props.onCloseChat }]}>
+                      <Thread
+                        title={titleOf(session.goal)}
+                        tone={busy ? "running" : session.result ? "success" : "idle"}
+                        active={props.page === "thread" && !past}
+                        onClick={() => props.onRun(project.path, null)}
+                      />
+                    </RowMenu>
                   )}
                   {runs.map((run) => (
-                    <Thread
+                    <RowMenu
                       key={run.branch}
-                      title={titleOf(run.goal)}
-                      time={ago(run.branch)}
-                      tone={run.outcome === "passed" ? "success" : "error"}
-                      active={props.page === "thread" && past?.branch === run.branch}
-                      onClick={() => props.onRun(project.path, run)}
-                    />
+                      actions={[
+                        {
+                          label: "Rename",
+                          icon: <Pencil />,
+                          run: () =>
+                            setAsking({
+                              kind: "rename",
+                              title: "Rename chat",
+                              value: run.title || titleOf(run.goal),
+                              save: (title) => api.renameRun(project.path, run.branch, title),
+                            }),
+                        },
+                        { label: "Copy branch name", icon: <Copy />, run: () => copy(run.branch) },
+                        {
+                          label: "Delete chat",
+                          icon: <Trash2 />,
+                          danger: true,
+                          run: () =>
+                            setAsking({
+                              kind: "delete",
+                              title: "Delete this chat?",
+                              detail: `It leaves the list and its copy of the files is removed. Your folder stays as it is, and the branch ${run.branch} is kept.`,
+                              confirm: "Delete",
+                              run: () => api.deleteRun(project.path, run.branch).then(() => props.onDeleted(run.branch)),
+                            }),
+                        },
+                      ]}
+                    >
+                      <Thread
+                        title={run.title || titleOf(run.goal)}
+                        time={ago(run.branch)}
+                        tone={run.outcome === "passed" ? "success" : "error"}
+                        active={props.page === "thread" && past?.branch === run.branch}
+                        onClick={() => props.onRun(project.path, run)}
+                      />
+                    </RowMenu>
                   ))}
                   {!runs.length && session?.path !== project.path && (
                     <span className="px-2 py-1 text-xs text-muted-foreground">No runs yet</span>
@@ -110,6 +211,41 @@ export function Sidebar(props: Props) {
         </button>
       )}
       <Item icon={<Settings />} label="Settings" hint="Ctrl ," active={props.page === "settings"} onClick={props.onSettings} />
+
+      <Dialog open={!!asking} title={asking?.title ?? ""} onClose={() => setAsking(null)}>
+        {asking?.kind === "rename" && (
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              done(asking.save(asking.value));
+            }}
+          >
+            <Input autoFocus value={asking.value} onChange={(e) => setAsking({ ...asking, value: e.target.value })} />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setAsking(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary">
+                Rename
+              </Button>
+            </div>
+          </form>
+        )}
+        {asking?.kind === "delete" && (
+          <>
+            <p className="text-sm leading-relaxed text-muted-foreground">{asking.detail}</p>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setAsking(null)}>
+                Cancel
+              </Button>
+              <Button variant="primary" onClick={() => done(asking.run())}>
+                {asking.confirm}
+              </Button>
+            </div>
+          </>
+        )}
+      </Dialog>
     </aside>
   );
 }

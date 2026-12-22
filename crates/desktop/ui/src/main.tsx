@@ -4,6 +4,13 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./theme.css";
 
+// The web view's own menu (Back, Reload, Print) means nothing in an app. It stays where
+// there is text to copy or paste.
+document.addEventListener("contextmenu", (e) => {
+  const typing = (e.target as Element).closest("input, textarea");
+  if (!typing && !window.getSelection()?.toString()) e.preventDefault();
+});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />

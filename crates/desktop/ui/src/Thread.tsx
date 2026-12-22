@@ -164,6 +164,20 @@ function Answer({ text }: { text: string }) {
   );
 }
 
+function Tested({ tried }: { tried: { passed: boolean; report: string } }) {
+  return (
+    <div className={cn(CARD, tried.passed ? "border-success/40" : "border-error/40")}>
+      <h3 className="m-0 mb-1 flex items-center gap-2 text-sm font-semibold">
+        <Dot tone={tried.passed ? "success" : "error"} />
+        {tried.passed ? "Tested: the app was run and works" : "Tested: the app did not pass"}
+      </h3>
+      <div className="text-sm whitespace-pre-wrap text-muted-foreground">
+        <Fold>{tried.report}</Fold>
+      </div>
+    </div>
+  );
+}
+
 function History({ turns }: { turns: Turn[] }) {
   return turns.map((turn, i) => (
     <Fragment key={i}>
@@ -228,7 +242,7 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
       <>
         <History turns={session.history} />
         <Asked text={session.goal} files={session.files} />
-        <Feed lines={feed} busy={false} />
+        <Feed lines={feed} busy={busy} />
         <Answer text={plan.answer} />
         {plan.action === "apply" &&
           (branch && !applied.includes(branch) ? (
@@ -240,6 +254,17 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
               {branch ? "Already applied to your folder." : "There is no run waiting to be applied in this chat."}
             </p>
           ))}
+        {session.tried && <Tested tried={session.tried} />}
+        {plan.action === "test" && !session.tried && (
+          <Button
+            variant="primary"
+            className="self-start"
+            disabled={busy}
+            onClick={() => void onAct(async () => onSession({ ...session, tried: await api.testProject() }))}
+          >
+            Run and test the project
+          </Button>
+        )}
         {plan.action === "commit" && (
           <Button variant="primary" className="self-start" disabled={busy} onClick={onCommit}>
             Commit the changes in my folder
@@ -326,17 +351,7 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
       )}
       {result && (
         <>
-          {result.tried && (
-            <div className={cn(CARD, result.tried.passed ? "border-success/40" : "border-error/40")}>
-              <h3 className="m-0 mb-1 flex items-center gap-2 text-sm font-semibold">
-                <Dot tone={result.tried.passed ? "success" : "error"} />
-                {result.tried.passed ? "Tested: the app was run and works" : "Tested: the app did not pass"}
-              </h3>
-              <div className="text-sm whitespace-pre-wrap text-muted-foreground">
-                <Fold>{result.tried.report}</Fold>
-              </div>
-            </div>
-          )}
+          {result.tried && <Tested tried={result.tried} />}
           <div className={cn(CARD, applied.includes(result.branch) ? "border-success/40" : "border-primary/50")}>
             <h3 className="m-0 mb-1 text-sm font-semibold">
               {applied.includes(result.branch) ? "Applied to your folder" : "Done. Your folder has not changed yet."}
@@ -391,12 +406,23 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
               The run's own copy is in {result.worktree}.
               <CopyButton text={result.worktree} title="Copy folder path" />
             </p>
-            {!result.canPublish && <p className="text-xs text-muted-foreground">No origin remote to publish to.</p>}
-            {result.canPublish && !draft && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button disabled={busy || applied.includes(result.branch)} onClick={() => onApply(result.branch)}>
+                <GitCommitHorizontal /> {applied.includes(result.branch) ? "Committed" : "Commit to my folder"}
+              </Button>
               <Button
-                variant="primary"
-                className="mt-2"
-                disabled={busy}
+                disabled={busy || !result.canPublish || session.pushed || !!published}
+                onClick={() =>
+                  void onAct(async () => {
+                    await api.push();
+                    onSession({ ...session, pushed: true });
+                  })
+                }
+              >
+                <GitBranch /> {session.pushed ? "Pushed" : "Push branch"}
+              </Button>
+              <Button
+                disabled={busy || !result.canPublish || !!draft}
                 onClick={() =>
                   void onAct(async () => {
                     const next = await api.draft();
@@ -404,8 +430,13 @@ export function Live({ session, feed, busy, applied, onApply, onCommit, onOpenFo
                   })
                 }
               >
-                Write pull request
+                <GitPullRequest /> Create pull request
               </Button>
+            </div>
+            {!result.canPublish && (
+              <p className="mb-0 text-xs text-muted-foreground">
+                Push and pull request need a git remote called origin. This folder has none.
+              </p>
             )}
             {draft && (
               <div className="mt-2 flex flex-col gap-2">
