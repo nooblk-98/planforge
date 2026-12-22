@@ -10,11 +10,11 @@ use planforge_core::{
     context::{self, Turn},
     git,
     memory::{self, Memory},
-    pipeline::{Event, Finished, Pipeline, Plan},
+    pipeline::{Approval, Event, Finished, Pipeline, Plan},
     process,
     publish::{self, Draft, Published},
     skills,
-    stage::{Agents, Cli, Settings, Stage},
+    stage::{Agents, Cli, Permission, Settings, Stage},
     update::Update,
     usage::Totals,
 };
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 
@@ -50,6 +50,53 @@ struct Run {
 /// One agent action at a time: a command holds this lock for as long as it works.
 #[derive(Default)]
 struct App(Arc<Mutex<Option<Run>>>);
+
+/// Where a run waiting for approval hears the user's answer.
+#[derive(Default, Clone)]
+struct Answer(Arc<Mutex<Option<mpsc::Sender<bool>>>>);
+
+/// Shows one task's changes and waits for a yes or no. Stop counts as no.
+fn ask_user(handle: &AppHandle, answer: &Answer, approval: Approval) -> bool {
+    let (sender, receiver) = mpsc::channel();
+    if let Ok(mut waiting) = answer.0.lock() {
+        *waiting = Some(sender);
+    }
+    let _ = handle.emit(
+        "approval",
+        json!({ "task": approval.number, "title": approval.task.title, "diff": approval.diff }),
+    );
+    while !process::stopped() {
+        match receiver.recv_timeout(Duration::from_millis(200)) {
+            Ok(yes) => return yes,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    false
+}
+
+#[tauri::command]
+fn answer_step(answer: State<'_, Answer>, approve: bool) {
+    if let Some(sender) = answer.0.lock().ok().and_then(|mut w| w.take()) {
+        let _ = sender.send(approve);
+    }
+}
+
+#[tauri::command]
+async fn permission() -> Result<Permission, String> {
+    blocking(|| Ok(Settings::load(&memory::data_dir())?.permission)).await
+}
+
+#[tauri::command]
+async fn set_permission(level: Permission) -> Result<(), String> {
+    blocking(move || {
+        let data = memory::data_dir();
+        let mut settings = Settings::load(&data)?;
+        settings.permission = level;
+        settings.save(&data)
+    })
+    .await
+}
 
 /// Runs blocking work off the UI thread and turns errors into text.
 async fn blocking<T: Send + 'static>(
@@ -146,16 +193,23 @@ async fn plan(
     .await
 }
 
-/// The user approved the plan on screen.
+/// The user approved the plan on screen, or chose not to be asked.
 #[tauri::command]
-async fn execute(handle: AppHandle, app: State<'_, App>) -> Result<Value, String> {
+async fn execute(
+    handle: AppHandle,
+    app: State<'_, App>,
+    answer: State<'_, Answer>,
+) -> Result<Value, String> {
+    let answer = answer.inner().clone();
     with_run(&app, move |slot| {
         let run = slot.as_mut().context("Plan something first.")?;
         if run.finished.is_some() {
             bail!("This plan already ran.");
         }
+        let manual = Settings::load(&memory::data_dir())?.permission == Permission::Manual;
+        let approve = |approval: Approval| !manual || ask_user(&handle, &answer, approval);
         let done = with_pipeline(&handle, &run.project, &mut run.usage, |p| {
-            p.execute(&run.goal, &run.plan)
+            p.execute_with(&run.goal, &run.plan, &approve)
         })?;
         let view = json!({
             "branch": done.branch,
@@ -356,6 +410,7 @@ fn stage_views() -> Result<Vec<Value>> {
                 "cli": settings.cli(stage),
                 "choices": stage.choices(),
                 "model": settings.models.get(&stage),
+                "effort": settings.efforts.get(&stage),
                 "skills": skills::installed(&data, stage)?.map(|s| s.names).unwrap_or_default(),
             }))
         })
@@ -373,6 +428,18 @@ async fn set_model(stage: Stage, model: Option<String>) -> Result<Vec<Value>, St
         let data = memory::data_dir();
         let mut settings = Settings::load(&data)?;
         settings.set_model(stage, model)?;
+        settings.save(&data)?;
+        stage_views()
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_effort(stage: Stage, effort: Option<String>) -> Result<Vec<Value>, String> {
+    blocking(move || {
+        let data = memory::data_dir();
+        let mut settings = Settings::load(&data)?;
+        settings.set_effort(stage, effort)?;
         settings.save(&data)?;
         stage_views()
     })
@@ -447,9 +514,13 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
+        .manage(Answer::default())
         .invoke_handler(tauri::generate_handler![
             plan,
             execute,
+            answer_step,
+            permission,
+            set_permission,
             draft,
             publish_run,
             remember_lesson,
@@ -465,6 +536,7 @@ fn main() {
             remove_project,
             stages,
             set_model,
+            set_effort,
             add_skill,
             remove_skill,
             set_cli,

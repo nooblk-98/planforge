@@ -20,6 +20,11 @@ pub fn stop() {
     STOPPED.store(true, Ordering::SeqCst);
 }
 
+/// Whether Stop was pressed, for a wait that is not on a child process.
+pub fn stopped() -> bool {
+    STOPPED.load(Ordering::SeqCst)
+}
+
 pub fn resume() {
     STOPPED.store(false, Ordering::SeqCst);
 }

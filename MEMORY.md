@@ -36,6 +36,9 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
   OpenCode's read-only stages use an agent that denies all but reading, with project config off. Neither has been
   tried signed in.
 
+- Each stage has an optional effort, from the levels its CLI lists for the model (`--effort`,
+  `model_reasoning_effort`, `--variant`). Permission levels: manual, auto (default), uninterrupted. Push always asks.
+
 ## Facts worth keeping
 - `claude -p` and the Agent SDK draw on the plan's normal limits when signed in with a plan. Anthropic announced and then
   paused a change to this in June 2026, so check again before a release:

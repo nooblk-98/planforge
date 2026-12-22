@@ -13,7 +13,7 @@ use planforge_core::{
     pipeline::{Finished, Pipeline},
     publish::{self, Published},
     skills,
-    stage::{Agent, Agents, Cli, Settings, Stage},
+    stage::{Agent, Agents, Cli, Permission, Settings, Stage},
     usage::Usage,
 };
 use std::io::{self, Write};
@@ -55,6 +55,9 @@ enum Cmd {
         /// Model that writes this run's pull request
         #[arg(long)]
         publisher: Option<String>,
+        /// How often to stop for you. Defaults to what the app has set, or auto
+        #[arg(long)]
+        mode: Option<Mode>,
         /// Time limit in minutes for each agent call
         #[arg(long, default_value_t = 20)]
         timeout: u64,
@@ -72,9 +75,28 @@ enum Cmd {
         #[arg(long, requires = "stage", conflicts_with = "name")]
         reset: bool,
     },
+    /// Choose how hard a stage's model thinks, such as low, medium or high
+    Effort {
+        stage: StageName,
+        /// A level the model has
+        level: Option<String>,
+        /// Leave it to the CLI
+        #[arg(long, conflicts_with = "level")]
+        reset: bool,
+    },
     /// Install, list or remove the skills of each stage
     #[command(subcommand)]
     Skill(SkillCmd),
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Mode {
+    /// Approve the plan and each task's changes
+    Manual,
+    /// Approve the plan
+    Auto,
+    /// Plan and run without asking
+    Uninterrupted,
 }
 
 #[derive(Subcommand)]
@@ -163,6 +185,19 @@ fn main() -> Result<()> {
             model(None, None, false)
         }
         Cmd::Model { stage, name, reset } => model(stage.map(Stage::from), name, reset),
+        Cmd::Effort {
+            stage,
+            level,
+            reset,
+        } => {
+            let data = memory::data_dir();
+            let mut settings = Settings::load(&data)?;
+            if reset || level.is_some() {
+                settings.set_effort(stage.into(), level)?;
+                settings.save(&data)?;
+            }
+            model(None, None, false)
+        }
         Cmd::Skill(command) => skill(command),
         Cmd::Run {
             goal,
@@ -172,8 +207,15 @@ fn main() -> Result<()> {
             coder,
             reviewer,
             publisher,
+            mode,
             timeout,
         } => {
+            let permission = match mode {
+                Some(Mode::Manual) => Permission::Manual,
+                Some(Mode::Auto) => Permission::Auto,
+                Some(Mode::Uninterrupted) => Permission::Uninterrupted,
+                None => Settings::load(&memory::data_dir())?.permission,
+            };
             let timeout = Duration::from_secs(timeout * 60);
             if !git::ready(&args.project)
                 && confirm(
@@ -193,6 +235,8 @@ fn main() -> Result<()> {
                 (&mut agents.publish, publisher),
             ] {
                 if chosen.is_some() {
+                    // The saved effort belongs to the saved model.
+                    agent.effort = None;
                     agent.model = chosen;
                 }
             }
@@ -228,12 +272,21 @@ fn main() -> Result<()> {
                     .for_each(|item| println!("   - {item}"));
                 println!();
             }
-            if !confirm("Run this plan?")? {
+            if permission != Permission::Uninterrupted && !confirm("Run this plan?")? {
                 return Ok(());
             }
 
             board.set_tasks(plan.tasks.len());
-            let result = pipeline.execute(&goal, &plan);
+            let result = pipeline.execute_with(&goal, &plan, &|approval| {
+                if permission != Permission::Manual {
+                    return true;
+                }
+                board.stop(true);
+                println!("\n{}", approval.diff);
+                let question =
+                    format!("Commit task {} ({})?", approval.number, approval.task.title);
+                confirm(&question).unwrap_or(false)
+            });
             board.stop(result.is_ok());
             let outcome = result.and_then(|done| {
                 for lesson in &done.lessons {
@@ -304,6 +357,10 @@ fn label(agent: &Agent) -> String {
         agent.cli.name(),
         agent.model.as_deref().unwrap_or("default")
     );
+    let model = match &agent.effort {
+        Some(effort) => format!("{model} {effort}"),
+        None => model,
+    };
     match agent.skills.as_ref().map_or(0, |s| s.names.len()) {
         0 => model,
         1 => format!("{model}, 1 skill"),
@@ -322,13 +379,17 @@ fn model(stage: Option<Stage>, name: Option<String>, reset: bool) -> Result<()> 
     }
     for stage in Stage::ALL {
         println!(
-            "{:<8} {:<9} {}",
+            "{:<8} {:<9} {}{}",
             stage.name(),
             settings.cli(stage).name(),
             settings
                 .models
                 .get(&stage)
-                .map_or("default", String::as_str)
+                .map_or("default", String::as_str),
+            settings
+                .efforts
+                .get(&stage)
+                .map_or_else(String::new, |e| format!(" ({e} effort)")),
         );
     }
     Ok(())

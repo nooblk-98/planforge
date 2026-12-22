@@ -49,6 +49,13 @@ struct Lessons {
     lessons: Vec<String>,
 }
 
+/// A task that passed its test and review, offered to the user before it is committed.
+pub struct Approval<'a> {
+    pub number: usize,
+    pub task: &'a Task,
+    pub diff: &'a str,
+}
+
 /// How one task went, kept in the run record.
 #[derive(Debug, Serialize)]
 struct TaskResult {
@@ -141,6 +148,17 @@ impl Pipeline<'_> {
     }
 
     pub fn execute(&self, goal: &str, plan: &Plan) -> Result<Finished> {
+        self.execute_with(goal, plan, &|_| true)
+    }
+
+    /// Like `execute`, asking `approve` before each task is committed. A no ends the run
+    /// and leaves that task's changes in the worktree.
+    pub fn execute_with(
+        &self,
+        goal: &str,
+        plan: &Plan,
+        approve: &dyn Fn(Approval) -> bool,
+    ) -> Result<Finished> {
         if !git::changes(&self.repo)?.is_empty() {
             (self.on_event)(Event::Warning {
                 message: "uncommitted changes in your repo are not part of this run".into(),
@@ -173,6 +191,12 @@ impl Pipeline<'_> {
                 "review": self.agents.review.model,
                 "publish": self.agents.publish.model,
             },
+            "efforts": {
+                "plan": self.agents.plan.effort,
+                "work": self.agents.work.effort,
+                "review": self.agents.review.effort,
+                "publish": self.agents.publish.effort,
+            },
             "skills": {
                 "plan": skill_names(&self.agents.plan),
                 "work": skill_names(&self.agents.work),
@@ -187,7 +211,7 @@ impl Pipeline<'_> {
 
         let started = Instant::now();
         let mut tasks = Vec::new();
-        let result = self.run_tasks(plan, &worktree, &mut tasks);
+        let result = self.run_tasks(plan, &worktree, &mut tasks, approve);
         // The code is already committed, so a failure here must not fail the run.
         let lessons = match &result {
             Ok(()) => self.lessons(&worktree, &tasks).unwrap_or_else(|error| {
@@ -240,7 +264,13 @@ impl Pipeline<'_> {
         draft
     }
 
-    fn run_tasks(&self, plan: &Plan, dir: &Path, results: &mut Vec<TaskResult>) -> Result<()> {
+    fn run_tasks(
+        &self,
+        plan: &Plan,
+        dir: &Path,
+        results: &mut Vec<TaskResult>,
+        approve: &dyn Fn(Approval) -> bool,
+    ) -> Result<()> {
         self.set_up(dir)?;
         for (index, task) in plan.tasks.iter().enumerate() {
             results.push(TaskResult {
@@ -250,7 +280,7 @@ impl Pipeline<'_> {
                 rejections: Vec::new(),
             });
             let result = results.last_mut().expect("just pushed");
-            self.run_task(index + 1, task, dir, result)?;
+            self.run_task(index + 1, task, dir, result, approve)?;
         }
         Ok(())
     }
@@ -286,6 +316,7 @@ impl Pipeline<'_> {
         task: &Task,
         dir: &Path,
         result: &mut TaskResult,
+        approve: &dyn Fn(Approval) -> bool,
     ) -> Result<()> {
         let mut feedback = String::new();
         for attempt in 1..=MAX_RETRIES + 1 {
@@ -298,6 +329,19 @@ impl Pipeline<'_> {
 
             feedback = match self.check(number, task, dir)? {
                 None => {
+                    let diff = git::staged_diff(dir)?;
+                    let approval = Approval {
+                        number,
+                        task,
+                        diff: &diff,
+                    };
+                    if !approve(approval) {
+                        bail!(
+                            "You did not approve task {number} ({}). Its changes are not committed; they are in {}.",
+                            task.title,
+                            dir.display()
+                        );
+                    }
                     git::commit(dir, &task.title)?;
                     (self.on_event)(Event::Committed { task: number });
                     result.passed = true;
@@ -336,13 +380,7 @@ impl Pipeline<'_> {
             Cli::Codex => {
                 let codex = self.clis.codex.as_ref().context(MISSING)?;
                 codex
-                    .ask(
-                        dir,
-                        agent.model.as_deref(),
-                        &prompt,
-                        schema,
-                        &mut totals.codex,
-                    )
+                    .ask(dir, agent, &prompt, schema, &mut totals.codex)
                     .and_then(|text| {
                         serde_json::from_str(&text)
                             .context("Codex did not return a structured answer")
@@ -374,7 +412,7 @@ impl Pipeline<'_> {
             }
             Cli::Codex => {
                 let codex = self.clis.codex.as_ref().context(MISSING)?;
-                codex.code(dir, agent.model.as_deref(), &prompt, &mut totals.codex)
+                codex.code(dir, agent, &prompt, &mut totals.codex)
             }
             Cli::Claude => {
                 let claude = self.clis.claude.as_ref().context(MISSING)?;

@@ -2,7 +2,12 @@
 //!
 //! PlanForge never reads, stores or sends Claude credentials. It starts the
 //! unmodified `claude` program, which uses the login from `claude auth login`.
-use crate::{account::Model, process, stage::Agent, usage::Usage};
+use crate::{
+    account::{sorted_efforts, Model},
+    process,
+    stage::Agent,
+    usage::Usage,
+};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -118,9 +123,7 @@ impl Claude {
             cmd.arg("--plugin-dir").arg(&skills.plugin_dir);
             cmd.arg("--add-dir").arg(skills.skills_dir());
         }
-        if let Some(model) = &agent.model {
-            cmd.args(["--model", model]);
-        }
+        choose(&mut cmd, agent);
         usage.calls += 1;
         let out = process::run(cmd, prompt, self.timeout)?;
         add_usage(&out.stdout, usage);
@@ -149,9 +152,7 @@ impl Claude {
             // A cloned repo's hooks and MCP servers must not run without the user's consent.
             .args(["--setting-sources", "user", "--strict-mcp-config"])
             .args(["--json-schema", &schema.to_string()]);
-        if let Some(model) = &agent.model {
-            cmd.args(["--model", model]);
-        }
+        choose(&mut cmd, agent);
         if let Some(skills) = &agent.skills {
             cmd.arg("--plugin-dir").arg(&skills.plugin_dir);
             // So Claude can read the other files a skill refers to.
@@ -162,6 +163,18 @@ impl Claude {
         add_usage(&out.stdout, usage);
         parse_answer(&out.stdout)
             .with_context(|| format!("Claude failed. {}", process::tail(out.stderr.trim(), 2000)))
+    }
+}
+
+/// The stage's model and effort, when the user picked them.
+fn choose(cmd: &mut Command, agent: &Agent) {
+    if let Some(model) = &agent.model {
+        cmd.args(["--model", model]);
+    }
+    if let Some(effort) = &agent.effort {
+        // This variable would win over the flag.
+        cmd.env_remove("CLAUDE_CODE_EFFORT_LEVEL")
+            .args(["--effort", effort]);
     }
 }
 
@@ -194,6 +207,14 @@ fn parse_models(stdout: &str) -> Vec<Model> {
             Some(Model {
                 name: m["displayName"].as_str().unwrap_or(&id).to_owned(),
                 detail: m["description"].as_str().unwrap_or("").to_owned(),
+                efforts: sorted_efforts(
+                    m["supportedEffortLevels"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|e| e.as_str().map(str::to_owned))
+                        .collect(),
+                ),
                 id,
             })
         })
@@ -254,13 +275,14 @@ mod tests {
     #[test]
     fn reads_the_model_list_and_the_plan() {
         let out = r#"{"type":"system"}
-{"type":"control_response","response":{"response":{"models":[{"value":"default"},{"value":"opus","displayName":"Opus","description":"big"}]}}}"#;
+{"type":"control_response","response":{"response":{"models":[{"value":"default"},{"value":"opus","displayName":"Opus","description":"big","supportedEffortLevels":["high","low"]}]}}}"#;
         assert_eq!(
             parse_models(out),
             [Model {
                 id: "opus".into(),
                 name: "Opus".into(),
-                detail: "big".into()
+                detail: "big".into(),
+                efforts: vec!["low".into(), "high".into()],
             }]
         );
         let status = serde_json::json!({"loggedIn": true, "subscriptionType": "max"});

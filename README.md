@@ -89,6 +89,19 @@ run's own worktree and may not commit or push.
 `opencode models` lists the work models. `planforge model plan --reset` goes back to the CLI's default. For one run,
 use `--planner`, `--coder`, `--reviewer` or `--publisher`.
 
+To set how hard a stage thinks, use the Thinking buttons in the model picker, or:
+
+    planforge effort plan high
+    planforge effort plan --reset
+
+### Permission levels
+
+Pick one under the message box, or with `planforge run "..." --mode manual|auto|uninterrupted`.
+
+- Manual: you approve the plan, then each task's changes before they are committed.
+- Auto (default): you approve the plan.
+- Uninterrupted: it plans and runs without asking. Pushing and saving lessons still ask.
+
 ### Skills for each stage
 
     planforge skill add work C:\skills\tdd

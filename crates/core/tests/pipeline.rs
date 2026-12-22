@@ -290,6 +290,7 @@ fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
     let agent = |model: &str, stage| Agent {
         cli: Agent::new(stage).cli,
         model: Some(model.into()),
+        effort: Some(format!("{}-effort", stage.name())),
         skills: skills::installed(&data, stage).unwrap(),
     };
     let memory = Memory::open(&data, &s.repo).unwrap();
@@ -335,6 +336,13 @@ fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
     for model in ["planner", "a/coder", "reviewer", "publisher"] {
         assert!(calls.contains(&format!("--model {model}")), "{model}");
     }
+    for flag in [
+        "--effort plan-effort",
+        "--variant work-effort",
+        "--effort review-effort",
+    ] {
+        assert!(calls.contains(flag), "{flag}");
+    }
     assert!(calls.contains("installed for this step: tdd"));
     assert!(calls.contains("\"skills\":{\"paths\":["));
     // Only the work stage has a skill.
@@ -378,6 +386,12 @@ fn codex_can_run_every_stage() {
     for stage in Stage::ALL {
         settings.set_cli(stage, Cli::Codex).unwrap();
     }
+    settings
+        .set_effort(Stage::Work, Some("High".into()))
+        .unwrap();
+    assert!(settings
+        .set_effort(Stage::Work, Some("a b".into()))
+        .is_err());
     settings.save(&data).unwrap();
 
     let source = bin.join("source");
@@ -413,6 +427,7 @@ fn codex_can_run_every_stage() {
     let calls = fs::read_to_string(bin.join("log")).unwrap();
     assert_eq!(calls.matches("--sandbox read-only").count(), 2);
     assert_eq!(calls.matches("--sandbox workspace-write").count(), 1);
+    assert_eq!(calls.matches(r#"model_reasoning_effort="high""#).count(), 1);
     assert!(calls.contains("skills/tdd/SKILL.md"));
     let record = record(&s);
     assert_eq!(record["clis"]["work"], "codex");
@@ -506,4 +521,47 @@ fn a_question_is_answered_and_any_cli_takes_any_stage() {
     assert!(calls.contains("project=1"));
     assert!(calls.contains("--permission-mode acceptEdits"));
     assert!(calls.contains("Bash(git push:*)"));
+}
+
+#[test]
+fn a_task_the_user_turns_down_is_not_committed() {
+    let s = setup();
+    let bin = s.dir.path();
+    let data = bin.join("data");
+    let memory = Memory::open(&data, &s.repo).unwrap();
+    let pipeline = Pipeline {
+        clis: Clis {
+            claude: Some(Claude {
+                binary: script(bin, "claude", CLAUDE),
+                timeout: Duration::from_secs(20),
+            }),
+            opencode: Some(OpenCode {
+                binary: script(bin, "opencode", OPENCODE),
+                timeout: Duration::from_secs(20),
+            }),
+            codex: None,
+        },
+        agents: Agents::default(),
+        repo: s.repo.clone(),
+        data,
+        memory: &memory,
+        setup_command: None,
+        test_command: None,
+        on_event: &|_| {},
+        usage: Default::default(),
+    };
+    let plan = pipeline.plan("say hello").unwrap();
+    let seen = RefCell::new(String::new());
+    let result = pipeline.execute_with("say hello", &plan, &|approval| {
+        seen.borrow_mut().push_str(approval.diff);
+        false
+    });
+    assert!(result
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("did not approve"));
+    assert!(seen.borrow().contains("hello.txt"));
+    let branch = record(&s)["branch"].as_str().unwrap().to_owned();
+    assert_eq!(git(&s.repo, &["rev-list", "--count", &branch]).trim(), "1");
 }

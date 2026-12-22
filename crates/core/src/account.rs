@@ -22,6 +22,17 @@ pub struct Model {
     pub id: String,
     pub name: String,
     pub detail: String,
+    /// The reasoning efforts it can run at, weakest first. Empty when it has no choice.
+    pub efforts: Vec<String>,
+}
+
+/// Puts the levels the CLIs name in order, keeping any new name at the end.
+pub(crate) fn sorted_efforts(mut efforts: Vec<String>) -> Vec<String> {
+    const ORDER: [&str; 8] = [
+        "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+    ];
+    efforts.sort_by_key(|e| ORDER.iter().position(|o| o == e).unwrap_or(ORDER.len()));
+    efforts
 }
 
 pub fn status(cli: Cli) -> Status {

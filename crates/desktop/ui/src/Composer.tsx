@@ -11,12 +11,13 @@ import {
   FolderPlus,
   GitBranch,
   Paperclip,
+  ShieldCheck,
   Square,
   Terminal,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { api, type Cli, type Project, type Stage, type Status } from "./api";
+import { api, type Cli, type Permission, type Project, type Stage, type Status } from "./api";
 import { ModelPicker } from "./ModelPicker";
 import { TITLES } from "./steps";
 import { Button, cn } from "./ui";
@@ -30,6 +31,8 @@ type Props = {
   busy: boolean;
   onStages: (stages: Stage[]) => void;
   onError: (error: string) => void;
+  permission: Permission;
+  onPermission: (level: Permission) => void;
   onProject: (path: string) => void;
   onAddProject: () => void;
   onPlan: (project: Project, goal: string, test: string, setup: string, files: string[]) => void;
@@ -37,6 +40,12 @@ type Props = {
 
 const ITEM =
   "flex h-8 cursor-default items-center gap-2 rounded-md px-2 text-sm outline-none data-[highlighted]:bg-accent [&_svg]:size-4 [&_svg]:text-muted-foreground";
+
+const LEVELS: { id: Permission; name: string; detail: string }[] = [
+  { id: "manual", name: "Manual", detail: "Approve the plan and each task" },
+  { id: "auto", name: "Auto", detail: "Approve the plan, then it runs" },
+  { id: "uninterrupted", name: "Uninterrupted", detail: "Plans and runs without asking. Push still asks." },
+];
 
 /** The `@name` being typed just before the cursor. */
 const mentionAt = (text: string, cursor: number) => /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, cursor))?.[1] ?? null;
@@ -289,6 +298,32 @@ export function Composer(props: Props) {
           <Terminal />
           {test ? <span className="max-w-32 truncate font-mono font-normal">{test}</span> : "No test"}
         </Button>
+        <Menu.Root>
+          <Menu.Trigger render={<Button variant="muted" size="sm" title="Permission level" />}>
+            <ShieldCheck />
+            {LEVELS.find((l) => l.id === props.permission)?.name}
+            <ChevronDown className="size-3!" />
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Positioner side="top" align="start" sideOffset={4} className="z-30">
+              <Menu.Popup className="w-72 rounded-xl border bg-popover p-1 shadow-xl outline-none">
+                {LEVELS.map((level) => (
+                  <Menu.Item
+                    key={level.id}
+                    className={cn(ITEM, "h-auto py-1.5")}
+                    onClick={() => props.onPermission(level.id)}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-medium">{level.name}</span>
+                      <span className="block text-xs text-muted-foreground">{level.detail}</span>
+                    </span>
+                    {props.permission === level.id && <Check />}
+                  </Menu.Item>
+                ))}
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
         <span className="flex-1" />
         {info.branch && (
           <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground" title="Current branch">
