@@ -132,7 +132,8 @@ fn with_pipeline<T>(
     usage: &mut Totals,
     work: impl FnOnce(&Pipeline) -> Result<T>,
 ) -> Result<T> {
-    let repo = git::root(&project.path)?;
+    let repo = git::usable(&project.path)?
+        .context("This folder has no git history. Remove the project and add it again.")?;
     let data = memory::data_dir();
     let memory = Memory::open(&data, &repo)?;
     let command = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_owned());
@@ -325,7 +326,7 @@ async fn projects() -> Result<Vec<Value>, String> {
 /// Whether the folder needs `git init` and a first commit before it can be used.
 #[tauri::command]
 async fn needs_setup(path: PathBuf) -> Result<bool, String> {
-    blocking(move || Ok(!git::ready(&path))).await
+    blocking(move || Ok(git::usable(&path)?.is_none())).await
 }
 
 /// `set_up` is the user's yes to creating a git repository in a plain folder.
@@ -335,7 +336,7 @@ async fn add_project(path: PathBuf, set_up: bool) -> Result<PathBuf, String> {
         let path = if set_up {
             git::prepare(&path)?
         } else {
-            git::root(&path)?
+            git::usable(&path)?.context("This folder needs git set up first.")?
         };
         if !load_projects()?.iter().any(|p| p.path == path) {
             remember(&Project {

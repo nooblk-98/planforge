@@ -7,6 +7,60 @@ use anyhow::{bail, Result};
 use std::env;
 use std::path::{Path, PathBuf};
 
+/// Folders that must never become a project: a whole drive, the home folder, the
+/// folders Windows keeps personal files in, and system folders. PlanForge commits and
+/// copies everything in a project, so one of these would sweep up unrelated files.
+pub fn off_limits(dir: &Path) -> bool {
+    let var = |name: &str| env::var_os(name).map(PathBuf::from);
+    let home = var(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let mut exact: Vec<PathBuf> = Vec::new();
+    for base in [home.clone(), var("OneDrive")].into_iter().flatten() {
+        for name in [
+            "Documents",
+            "Desktop",
+            "Downloads",
+            "Pictures",
+            "Music",
+            "Videos",
+            "OneDrive",
+            "AppData",
+        ] {
+            exact.push(base.join(name));
+        }
+        exact.push(base);
+    }
+    // Above the home folder, such as `C:\Users`.
+    exact.extend(home.and_then(|h| h.parent().map(Path::to_path_buf)));
+    let system: Vec<PathBuf> = if cfg!(windows) {
+        [
+            "SystemRoot",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramData",
+        ]
+        .into_iter()
+        .filter_map(var)
+        .collect()
+    } else {
+        ["/etc", "/usr", "/bin", "/boot", "/System", "/Library"]
+            .map(PathBuf::from)
+            .to_vec()
+    };
+    let real = |p: &Path| {
+        let p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        // Windows paths do not differ by case.
+        if cfg!(windows) {
+            PathBuf::from(p.to_string_lossy().to_lowercase())
+        } else {
+            p
+        }
+    };
+    let dir = real(dir);
+    dir.parent().is_none()
+        || exact.iter().any(|p| real(p) == dir)
+        || system.iter().any(|p| dir.starts_with(real(p)))
+}
+
 pub fn claude() -> Result<PathBuf> {
     find(
         "claude",

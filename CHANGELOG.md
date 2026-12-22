@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+- Fixed: adding a folder could set up git in a folder above it, such as Documents, and try to commit everything
+  there. Setup now stays inside the folder you choose, refuses your home, Documents, Desktop, Downloads, drives,
+  system folders and very large folders, removes what it made if it fails, and shows short errors.
+- Empty folders can be added.
+
 ## 0.8.0
 - Permission levels: Manual asks before the plan runs and before each task is committed, Auto (the default) asks
   once for the plan, Uninterrupted plans and runs without asking. Pushing always asks. Command line: `--mode`.

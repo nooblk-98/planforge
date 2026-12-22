@@ -217,14 +217,17 @@ fn main() -> Result<()> {
                 None => Settings::load(&memory::data_dir())?.permission,
             };
             let timeout = Duration::from_secs(timeout * 60);
-            if !git::ready(&args.project)
-                && confirm(
+            let folder = args.project.canonicalize()?;
+            let repo = match git::usable(&folder)? {
+                Some(repo) => repo,
+                None if confirm(
                     "This folder has no git history. Set up git here so runs can work on a copy?",
-                )?
-            {
-                git::prepare(&args.project.canonicalize()?)?;
-            }
-            let repo = git::root(&args.project)?;
+                )? =>
+                {
+                    git::prepare(&folder)?
+                }
+                None => bail!("a run needs git history to work on a copy"),
+            };
             let data = memory::data_dir();
             let memory = Memory::open(&data, &repo)?;
             let mut agents = Agents::load(&data)?;
