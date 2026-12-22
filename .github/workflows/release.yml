@@ -1,0 +1,64 @@
+name: Release
+
+# Publishes a GitHub release with the Windows exe whenever main carries a version
+# that has no release yet. To release, raise `version` in the root Cargo.toml.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check whether this version is already released
+        id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.name == "planforge") | .version')
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qx "v$version" <<<"$tags"; then
+            echo "v$version is already released. Nothing to do."
+          else
+            echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test
+        if: steps.version.outputs.tag
+        run: cargo test --locked
+
+      - name: Build
+        if: steps.version.outputs.tag
+        env:
+          # Link the C runtime in, so the exe runs without the Visual C++ redistributable.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked
+
+      - name: Publish release
+        if: steps.version.outputs.tag
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          mkdir dist
+          cp target/release/planforge.exe README.md THIRD_PARTY_NOTICES.md dist/
+          cd dist
+          ./planforge.exe --version
+          7z a "planforge-$TAG-windows-x64.zip" planforge.exe README.md THIRD_PARTY_NOTICES.md
+          sha256sum planforge.exe "planforge-$TAG-windows-x64.zip" > SHA256SUMS.txt
+          gh release create "$TAG" planforge.exe "planforge-$TAG-windows-x64.zip" SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "PlanForge $TAG" --generate-notes
