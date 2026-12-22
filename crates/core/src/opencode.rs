@@ -1,5 +1,5 @@
 //! OpenCode as the coder, using the provider login from `opencode auth login`.
-use crate::{process, skills::SkillSet, stage::Agent, usage::Usage};
+use crate::{account::Model, process, skills::SkillSet, stage::Agent, usage::Usage};
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -21,8 +21,17 @@ impl OpenCode {
             .to_owned())
     }
 
+    /// The providers it has credentials for, or `None` when there are none.
+    pub fn account(&self) -> Result<Option<String>> {
+        let mut cmd = Command::new(&self.binary);
+        cmd.args(["auth", "list"]);
+        let out = process::run(cmd, "", Duration::from_secs(60))?;
+        let providers = parse_providers(&format!("{}{}", out.stdout, out.stderr));
+        Ok((!providers.is_empty()).then(|| format!("Connected: {}", providers.join(", "))))
+    }
+
     /// The `provider/model` names the user's OpenCode can use.
-    pub fn models(&self) -> Result<Vec<String>> {
+    pub fn models(&self) -> Result<Vec<Model>> {
         let mut cmd = Command::new(&self.binary);
         cmd.arg("models");
         let out = process::run(cmd, "", Duration::from_secs(60))?;
@@ -33,8 +42,15 @@ impl OpenCode {
             .stdout
             .lines()
             .map(str::trim)
-            .filter(|line| line.contains('/') && !line.contains(' '))
-            .map(str::to_owned)
+            .filter(|line| !line.contains(' '))
+            .filter_map(|line| {
+                let (provider, name) = line.split_once('/')?;
+                Some(Model {
+                    id: line.to_owned(),
+                    name: name.to_owned(),
+                    detail: provider.to_owned(),
+                })
+            })
             .collect())
     }
 
@@ -69,6 +85,41 @@ impl OpenCode {
         }
         Ok(text)
     }
+}
+
+/// Reads the stored credentials section of `opencode auth list`. Keys from environment
+/// variables are listed separately and often belong to other tools, so they do not count.
+fn parse_providers(text: &str) -> Vec<String> {
+    let plain = strip_colors(text);
+    plain
+        .lines()
+        .skip_while(|line| !line.contains("Credentials"))
+        .skip(1)
+        .take_while(|line| !line.trim_end().ends_with("credentials"))
+        .filter_map(|line| {
+            let entry = line.trim().strip_prefix(['\u{2022}', '\u{25cf}'])?.trim();
+            // The last word is the kind of sign-in: `api`, `oauth`.
+            Some(
+                entry
+                    .rsplit_once(' ')
+                    .map_or(entry, |(name, _)| name)
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn strip_colors(text: &str) -> String {
+    let mut plain = String::new();
+    let mut escape = false;
+    for c in text.chars() {
+        match c {
+            '\x1b' => escape = true,
+            _ if escape => escape = !c.is_ascii_alphabetic(),
+            _ => plain.push(c),
+        }
+    }
+    plain
 }
 
 /// PlanForge makes the commits and nothing here may publish work.
@@ -120,4 +171,17 @@ fn parse_events(stdout: &str, usage: &mut Usage) -> (String, Option<String>) {
         }
     }
     (text, error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_stored_sign_ins_only() {
+        let text = "\x1b[0m\n┌  Credentials \x1b[90m~/auth.json\n│\n●  OpenCode Go \x1b[90mapi\n│\n\
+                    └  1 credentials\n\n┌  Environment\n●  OpenAI OPENAI_API_KEY\n└  1 environment variables\n";
+        assert_eq!(parse_providers(text), ["OpenCode Go"]);
+        assert!(parse_providers("┌  Credentials\n└  0 credentials\n").is_empty());
+    }
 }

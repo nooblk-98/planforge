@@ -1,6 +1,7 @@
 //! Each run works on its own branch in its own worktree, away from the user's files.
 use crate::process;
 use anyhow::{bail, Result};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -22,6 +23,54 @@ pub fn root(dir: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(
         git(dir, &["rev-parse", "--show-toplevel"])?.trim(),
     ))
+}
+
+/// Left out of the first commit when the folder has no `.gitignore` of its own.
+const IGNORE: &str =
+    "# Added by PlanForge\n.env\n.env.*\n*.pem\n*.key\nnode_modules/\ntarget/\ndist/\nbuild/\n\
+.venv/\nvenv/\n__pycache__/\n";
+
+/// Whether a run can start from `dir`: it is in a repository that has a commit.
+pub fn ready(dir: &Path) -> bool {
+    git(dir, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok()
+}
+
+/// Makes a plain folder ready: `git init` and a first commit, so each run can work on
+/// its own copy. Returns the repository's root. Call only after the user agrees.
+pub fn prepare(dir: &Path) -> Result<PathBuf> {
+    if ready(dir) {
+        return root(dir);
+    }
+    let dir = if let Ok(found) = root(dir) {
+        found
+    } else {
+        // A whole home folder or drive is never what someone means.
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+        if dir.parent().is_none() || home.is_some_and(|home| dir == Path::new(&home)) {
+            bail!("choose a project folder, not your home folder or a whole drive");
+        }
+        git(dir, &["init", "-q"])?;
+        root(dir)?
+    };
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        fs::write(ignore, IGNORE)?;
+    }
+    // Commits need a name. Set one for this repository only, when the user has none.
+    for (key, value) in [
+        ("user.name", "PlanForge"),
+        ("user.email", "planforge@localhost"),
+    ] {
+        if git(&dir, &["config", key]).is_err() {
+            git(&dir, &["config", key, value])?;
+        }
+    }
+    git(&dir, &["add", "-A"])?;
+    git(
+        &dir,
+        &["commit", "-q", "--allow-empty", "-m", "Start of project"],
+    )?;
+    Ok(dir)
 }
 
 /// One line per changed or new file, ignored files left out.

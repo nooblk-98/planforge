@@ -1,5 +1,5 @@
 //! OpenAI's Codex CLI, using the login from `codex login`. It can run any stage.
-use crate::{process, usage::Usage};
+use crate::{account::Model, process, usage::Usage};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::fs;
@@ -43,8 +43,20 @@ impl Codex {
         Ok(self.output(&["--version"])?.stdout.trim().to_owned())
     }
 
-    /// The model names Codex knows.
-    pub fn models(&self) -> Result<Vec<String>> {
+    /// How it is signed in, or `None` when signed out.
+    pub fn account(&self) -> Result<Option<String>> {
+        let out = self.output(&["login", "status"])?;
+        let text = format!("{}{}", out.stdout, out.stderr);
+        Ok(out.success.then(|| {
+            text.lines()
+                .find(|l| l.starts_with("Logged in"))
+                .unwrap_or("Signed in")
+                .to_owned()
+        }))
+    }
+
+    /// The models Codex knows.
+    pub fn models(&self) -> Result<Vec<Model>> {
         let out = self.output(&["debug", "models"])?;
         let catalog: Value =
             serde_json::from_str(out.stdout.trim()).context("unexpected model list from Codex")?;
@@ -52,7 +64,15 @@ impl Codex {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|m| m["slug"].as_str().map(str::to_owned))
+            .filter(|m| m["visibility"] != "hide")
+            .filter_map(|m| {
+                let id = m["slug"].as_str()?.to_owned();
+                Some(Model {
+                    name: m["display_name"].as_str().unwrap_or(&id).to_owned(),
+                    detail: m["description"].as_str().unwrap_or("").to_owned(),
+                    id,
+                })
+            })
             .collect())
     }
 

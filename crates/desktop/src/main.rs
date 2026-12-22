@@ -5,13 +5,12 @@ mod update;
 
 use anyhow::{anyhow, bail, Context, Result};
 use planforge_core::{
-    claude::Claude,
+    account::{self, Model, Status},
     clis::Clis,
-    codex::Codex,
-    git, locate,
+    git,
     memory::{self, Memory},
-    opencode::OpenCode,
     pipeline::{Event, Finished, Pipeline, Plan},
+    process,
     publish::{self, Draft, Published},
     skills,
     stage::{Agents, Cli, Settings, Stage},
@@ -71,6 +70,8 @@ async fn with_run<T: Send + 'static>(
         let mut run = run
             .try_lock()
             .map_err(|_| anyhow!("Another step is still running."))?;
+        // Stop applies to one action, not to the next.
+        process::resume();
         work(&mut run)
     })
     .await
@@ -256,10 +257,21 @@ async fn projects() -> Result<Vec<Value>, String> {
     .await
 }
 
+/// Whether the folder needs `git init` and a first commit before it can be used.
 #[tauri::command]
-async fn add_project(path: PathBuf) -> Result<PathBuf, String> {
+async fn needs_setup(path: PathBuf) -> Result<bool, String> {
+    blocking(move || Ok(!git::ready(&path))).await
+}
+
+/// `set_up` is the user's yes to creating a git repository in a plain folder.
+#[tauri::command]
+async fn add_project(path: PathBuf, set_up: bool) -> Result<PathBuf, String> {
     blocking(move || {
-        let path = git::root(&path).context("Choose a folder that is a git repository.")?;
+        let path = if set_up {
+            git::prepare(&path)?
+        } else {
+            git::root(&path)?
+        };
         if !load_projects()?.iter().any(|p| p.path == path) {
             remember(&Project {
                 path: path.clone(),
@@ -270,6 +282,31 @@ async fn add_project(path: PathBuf) -> Result<PathBuf, String> {
         Ok(path)
     })
     .await
+}
+
+#[tauri::command]
+async fn save_project(path: PathBuf, test: String, setup: String) -> Result<(), String> {
+    blocking(move || remember(&Project { path, test, setup })).await
+}
+
+#[tauri::command]
+async fn project_memory(path: PathBuf) -> Result<Value, String> {
+    blocking(move || {
+        let memory = Memory::open(&memory::data_dir(), &git::root(&path)?)?;
+        Ok(json!({ "folder": memory.dir, "text": memory.as_prompt()? }))
+    })
+    .await
+}
+
+#[tauri::command]
+fn data_folder() -> PathBuf {
+    memory::data_dir()
+}
+
+/// The Stop button. The running action ends with an error.
+#[tauri::command]
+fn stop() {
+    process::stop();
 }
 
 /// Only forgets the project. Its files and memory stay.
@@ -347,56 +384,16 @@ async fn set_cli(stage: Stage, cli: Cli) -> Result<Vec<Value>, String> {
     .await
 }
 
-/// The models to suggest for one CLI.
+/// The models the installed CLI says it offers.
 #[tauri::command]
-async fn models(cli: Cli) -> Result<Vec<String>, String> {
-    blocking(move || {
-        let timeout = AGENT_TIMEOUT;
-        match cli {
-            Cli::Claude => Ok(["opus", "sonnet", "haiku"].map(String::from).to_vec()),
-            Cli::OpenCode => OpenCode {
-                binary: locate::opencode()?,
-                timeout,
-            }
-            .models(),
-            Cli::Codex => Codex {
-                binary: locate::codex()?,
-                timeout,
-            }
-            .models(),
-        }
-    })
-    .await
+async fn models(cli: Cli) -> Result<Vec<Model>, String> {
+    blocking(move || account::models(cli)).await
 }
 
-/// What `planforge doctor` checks, for the settings screen.
+/// Whether one agent is installed and signed in.
 #[tauri::command]
-async fn doctor() -> Result<Value, String> {
-    blocking(|| {
-        let timeout = AGENT_TIMEOUT;
-        let claude = locate::claude().and_then(|binary| {
-            if !(Claude { binary, timeout }).signed_in()? {
-                bail!("not signed in. Run `claude auth login`.");
-            }
-            Ok("installed and signed in".to_owned())
-        });
-        let opencode = locate::opencode().and_then(|binary| {
-            let version = OpenCode { binary, timeout }.version()?;
-            Ok(format!("version {version}"))
-        });
-        let codex = locate::codex().and_then(|binary| {
-            if !(Codex { binary, timeout }).signed_in()? {
-                bail!("not signed in. Run `codex login`.");
-            }
-            Ok("installed and signed in".to_owned())
-        });
-        let view = |result: Result<String>| match result {
-            Ok(text) => json!({ "ok": true, "text": text }),
-            Err(error) => json!({ "ok": false, "text": format!("{error:#}") }),
-        };
-        Ok(json!({ "claude": view(claude), "opencode": view(opencode), "codex": view(codex) }))
-    })
-    .await
+async fn status(cli: Cli) -> Result<Status, String> {
+    blocking(move || Ok(account::status(cli))).await
 }
 
 #[tauri::command]
@@ -432,7 +429,12 @@ fn main() {
             publish_run,
             remember_lesson,
             projects,
+            needs_setup,
             add_project,
+            save_project,
+            project_memory,
+            data_folder,
+            stop,
             remove_project,
             stages,
             set_model,
@@ -440,7 +442,7 @@ fn main() {
             remove_skill,
             set_cli,
             models,
-            doctor,
+            status,
             check_update,
             update_now,
             app_version,

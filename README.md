@@ -23,15 +23,19 @@ Or, with Rust installed, build it from this folder:
 
 ## Use the desktop app
 
-Add a project (a git repository), describe a change and press Enter. Approve the plan, watch the four stages run, read
-the changes, then publish if you want. "Agents and skills" sets each stage's model and skills. It shares its settings,
-skills and project memory with the command line.
+Add any folder with code. If it has no git history, PlanForge asks, then runs `git init` and saves a first commit on
+your computer, so each run can work on a copy. Describe a change, approve the plan, watch the four stages, read the
+changes and publish if you want.
+
+"Settings" shows whether each subscription is signed in, and sets each stage's agent, model and skills. The model list
+comes from your installed Claude Code, OpenCode or Codex. Ctrl K searches projects and past runs, Ctrl N starts a new
+run, and the square button stops a running one. It shares settings, skills and project memory with the command line.
 
 When a new version is out, the sidebar shows "Update to v…". It lists what changed, and "Update now" downloads the
 installer, checks it against the release's checksum and starts it. The app asks GitHub for new releases when it starts
 and every six hours, and sends nothing about you.
 
-A run cannot be cancelled yet, and closing the window does not stop an agent that is already working.
+Closing the window does not stop an agent that is already working: press Stop first.
 
 ## Use the command line
 

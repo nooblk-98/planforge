@@ -13,6 +13,7 @@ export type Step = { state: State; detail: string; since: number; spent: number;
 export type Steps = Record<StageName, Step>;
 
 export const STAGES: StageName[] = ["plan", "work", "review", "publish"];
+export const TITLES: Record<StageName, string> = { plan: "Plan", work: "Work", review: "Review", publish: "Publish" };
 
 const idle = (): Step => ({ state: "waiting", detail: "", since: 0, spent: 0, log: [] });
 export const freshSteps = (): Steps => ({ plan: idle(), work: idle(), review: idle(), publish: idle() });
