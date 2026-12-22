@@ -6,6 +6,7 @@ use planforge_core::{
     memory::{self, Memory},
     opencode::OpenCode,
     pipeline::{Event, Pipeline},
+    usage::Usage,
 };
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -28,6 +29,9 @@ enum Cmd {
     /// Plan a change, then code, test and review it on a new branch
     Run {
         goal: String,
+        /// Command that prepares the new worktree before coding, such as "npm ci"
+        #[arg(long)]
+        setup: Option<String>,
         /// Command that must pass after every task, such as "cargo test"
         #[arg(long)]
         test: Option<String>,
@@ -56,6 +60,7 @@ fn main() -> Result<()> {
         }
         Cmd::Run {
             goal,
+            setup,
             test,
             planner,
             coder,
@@ -84,8 +89,10 @@ fn main() -> Result<()> {
                 repo,
                 data,
                 memory: &memory,
+                setup_command: setup,
                 test_command: test,
                 on_event: &print_event,
+                usage: Default::default(),
             };
 
             let plan = pipeline.plan(&goal)?;
@@ -101,7 +108,13 @@ fn main() -> Result<()> {
                 return Ok(());
             }
 
-            let done = pipeline.execute(&goal, &plan)?;
+            let result = pipeline.execute(&goal, &plan);
+            let used = pipeline.usage.get();
+            println!();
+            print_usage("Claude", used.claude);
+            print_usage("OpenCode", used.opencode);
+            println!("Run records: {}", memory.dir.join("runs").display());
+            let done = result?;
             for lesson in &done.lessons {
                 if confirm(&format!("Remember for this project: {lesson}"))? {
                     memory.add_lesson(lesson)?;
@@ -166,9 +179,22 @@ fn doctor() -> Result<()> {
     Ok(())
 }
 
+fn print_usage(name: &str, used: Usage) {
+    println!(
+        "{name}: {} calls; tokens: {} in, {} out, {} cache read, {} cache write; estimated ${:.2}",
+        used.calls,
+        used.input_tokens,
+        used.output_tokens,
+        used.cache_read_tokens,
+        used.cache_write_tokens,
+        used.cost_usd
+    );
+}
+
 fn print_event(event: Event) {
     match event {
         Event::Planning => println!("Claude is planning..."),
+        Event::SettingUp => println!("Running the setup command..."),
         Event::Coding { task, attempt } => {
             println!("[{task}] OpenCode is coding (attempt {attempt})")
         }

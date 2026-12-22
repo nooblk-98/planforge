@@ -1,14 +1,17 @@
 //! The loop: plan, code, test, review, commit, learn.
-use crate::{claude::Claude, git, memory::Memory, opencode::OpenCode, process};
+use crate::{claude::Claude, git, memory::Memory, opencode::OpenCode, process, usage::Totals};
 use anyhow::{bail, Result};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_RETRIES: u32 = 2;
 const MAX_DIFF_CHARS: usize = 150_000;
+/// For each run of the user's setup or test command.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(900);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
@@ -34,11 +37,21 @@ struct Lessons {
     lessons: Vec<String>,
 }
 
+/// How one task went, kept in the run record.
+#[derive(Debug, Serialize)]
+struct TaskResult {
+    title: String,
+    passed: bool,
+    attempts: u32,
+    rejections: Vec<String>,
+}
+
 /// Progress for whichever front end is attached.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Planning,
+    SettingUp,
     Coding { task: usize, attempt: u32 },
     Testing { task: usize },
     Reviewing { task: usize },
@@ -61,9 +74,13 @@ pub struct Pipeline<'a> {
     pub repo: PathBuf,
     pub data: PathBuf,
     pub memory: &'a Memory,
+    /// Prepares a new worktree, such as `npm ci`. Comes from the user, never from a model.
+    pub setup_command: Option<String>,
     /// Comes from the user, never from a model.
     pub test_command: Option<String>,
     pub on_event: &'a dyn Fn(Event),
+    /// What planning and execution spent. Start with the default, one `Pipeline` per run.
+    pub usage: Cell<Totals>,
 }
 
 impl Pipeline<'_> {
@@ -77,7 +94,7 @@ impl Pipeline<'_> {
              # Goal\n{goal}\n\n{}",
             self.memory_section()?
         );
-        let plan: Plan = self.claude.ask(&self.repo, &prompt, &plan_schema())?;
+        let plan: Plan = self.ask(&self.repo, &prompt, &plan_schema())?;
         if plan.tasks.is_empty() {
             bail!("Claude returned a plan with no tasks: {}", plan.summary);
         }
@@ -85,7 +102,7 @@ impl Pipeline<'_> {
     }
 
     pub fn execute(&self, goal: &str, plan: &Plan) -> Result<Finished> {
-        if git::has_uncommitted_changes(&self.repo)? {
+        if !git::changes(&self.repo)?.is_empty() {
             (self.on_event)(Event::Warning {
                 message: "uncommitted changes in your repo are not part of this run".into(),
             });
@@ -98,24 +115,41 @@ impl Pipeline<'_> {
 
         let runs = self.memory.dir.join("runs");
         fs::create_dir_all(&runs)?;
-        let record = json!({ "goal": goal, "branch": branch, "plan": plan });
-        fs::write(
-            runs.join(format!("{id}.json")),
-            serde_json::to_string_pretty(&record)?,
-        )?;
-
-        let mut history = String::new();
-        for (index, task) in plan.tasks.iter().enumerate() {
-            self.run_task(index + 1, task, &worktree, &mut history)?;
-        }
-
-        // The code is already committed, so a failure here must not fail the run.
-        let lessons = self.lessons(&worktree, &history).unwrap_or_else(|error| {
-            (self.on_event)(Event::Warning {
-                message: format!("no lessons this time: {error:#}"),
-            });
-            Vec::new()
+        let path = runs.join(format!("{id}.json"));
+        let mut record = json!({
+            "goal": goal,
+            "branch": branch,
+            "plan": plan,
+            "planner": self.claude.model,
+            "coder": self.opencode.model,
+            "setup_command": self.setup_command,
+            "test_command": self.test_command,
+            "outcome": "running",
         });
+        save(&path, &record)?;
+
+        let started = Instant::now();
+        let mut tasks = Vec::new();
+        let result = self.run_tasks(plan, &worktree, &mut tasks);
+        // The code is already committed, so a failure here must not fail the run.
+        let lessons = match &result {
+            Ok(()) => self.lessons(&worktree, &tasks).unwrap_or_else(|error| {
+                (self.on_event)(Event::Warning {
+                    message: format!("no lessons this time: {error:#}"),
+                });
+                Vec::new()
+            }),
+            Err(_) => Vec::new(),
+        };
+
+        record["outcome"] = json!(if result.is_ok() { "passed" } else { "failed" });
+        record["error"] = json!(result.as_ref().err().map(|e| format!("{e:#}")));
+        record["seconds"] = json!(started.elapsed().as_secs());
+        record["tasks"] = json!(tasks);
+        record["usage"] = json!(self.usage.get());
+        save(&path, &record)?;
+        result?;
+
         Ok(Finished {
             branch,
             worktree,
@@ -123,26 +157,72 @@ impl Pipeline<'_> {
         })
     }
 
-    fn run_task(&self, number: usize, task: &Task, dir: &Path, history: &mut String) -> Result<()> {
+    fn run_tasks(&self, plan: &Plan, dir: &Path, results: &mut Vec<TaskResult>) -> Result<()> {
+        self.set_up(dir)?;
+        for (index, task) in plan.tasks.iter().enumerate() {
+            results.push(TaskResult {
+                title: task.title.clone(),
+                passed: false,
+                attempts: 0,
+                rejections: Vec::new(),
+            });
+            let result = results.last_mut().expect("just pushed");
+            self.run_task(index + 1, task, dir, result)?;
+        }
+        Ok(())
+    }
+
+    /// A new worktree has no installed dependencies, so tests could fail for that alone.
+    fn set_up(&self, dir: &Path) -> Result<()> {
+        let Some(setup) = &self.setup_command else {
+            return Ok(());
+        };
+        (self.on_event)(Event::SettingUp);
+        let out = run_command(setup, dir)?;
+        if !out.success {
+            bail!(
+                "setup command `{setup}` failed:\n{}",
+                command_log(&out, 4000)
+            );
+        }
+        // Anything it leaves behind would be committed with the first task.
+        let changes = git::changes(dir)?;
+        if !changes.is_empty() {
+            bail!(
+                "setup command `{setup}` changed files that would be committed. Add them to .gitignore \
+                 or use a command that leaves tracked files alone:\n{}",
+                process::tail(changes.trim_end(), 2000)
+            );
+        }
+        Ok(())
+    }
+
+    fn run_task(
+        &self,
+        number: usize,
+        task: &Task,
+        dir: &Path,
+        result: &mut TaskResult,
+    ) -> Result<()> {
         let mut feedback = String::new();
         for attempt in 1..=MAX_RETRIES + 1 {
             (self.on_event)(Event::Coding {
                 task: number,
                 attempt,
             });
-            self.opencode
-                .code(dir, &self.coding_prompt(task, &feedback)?)?;
+            result.attempts = attempt;
+            self.code(dir, &self.coding_prompt(task, &feedback)?)?;
 
             feedback = match self.check(number, task, dir)? {
                 None => {
                     git::commit(dir, &task.title)?;
                     (self.on_event)(Event::Committed { task: number });
-                    *history += &format!("- {}: passed on attempt {attempt}\n", task.title);
+                    result.passed = true;
                     return Ok(());
                 }
                 Some(problem) => problem,
             };
-            *history += &format!("- {}: attempt {attempt} rejected: {feedback}\n", task.title);
+            result.rejections.push(feedback.clone());
             (self.on_event)(Event::Rejected {
                 task: number,
                 feedback: feedback.clone(),
@@ -155,6 +235,20 @@ impl Pipeline<'_> {
         )
     }
 
+    fn ask<T: DeserializeOwned>(&self, dir: &Path, prompt: &str, schema: &Value) -> Result<T> {
+        let mut totals = self.usage.get();
+        let answer = self.claude.ask(dir, prompt, schema, &mut totals.claude);
+        self.usage.set(totals);
+        answer
+    }
+
+    fn code(&self, dir: &Path, prompt: &str) -> Result<String> {
+        let mut totals = self.usage.get();
+        let answer = self.opencode.code(dir, prompt, &mut totals.opencode);
+        self.usage.set(totals);
+        answer
+    }
+
     /// `None` means accepted. Tests run before Claude, so broken code costs no Claude usage.
     fn check(&self, number: usize, task: &Task, dir: &Path) -> Result<Option<String>> {
         if git::staged_diff(dir)?.trim().is_empty() {
@@ -162,11 +256,9 @@ impl Pipeline<'_> {
         }
         if let Some(test) = &self.test_command {
             (self.on_event)(Event::Testing { task: number });
-            let mut cmd = process::shell(test);
-            cmd.current_dir(dir);
-            let out = process::run(cmd, "", Duration::from_secs(900))?;
+            let out = run_command(test, dir)?;
             if !out.success {
-                let log = process::tail(&format!("{}\n{}", out.stdout, out.stderr), 8000);
+                let log = command_log(&out, 8000);
                 return Ok(Some(format!("`{test}` failed:\n{log}")));
             }
         }
@@ -186,7 +278,7 @@ impl Pipeline<'_> {
              # Task\n{}\n\n# Diff\n{diff}",
             describe(task)
         );
-        let review: Review = self.claude.ask(dir, &prompt, &review_schema())?;
+        let review: Review = self.ask(dir, &prompt, &review_schema())?;
         Ok((!review.approved).then_some(review.feedback))
     }
 
@@ -213,12 +305,19 @@ impl Pipeline<'_> {
         })
     }
 
-    fn lessons(&self, dir: &Path, history: &str) -> Result<Vec<String>> {
+    fn lessons(&self, dir: &Path, tasks: &[TaskResult]) -> Result<Vec<String>> {
         // With no rejection there is nothing to learn, so skip the Claude call.
-        if !history.contains(" rejected: ") {
+        if tasks.iter().all(|task| task.rejections.is_empty()) {
             return Ok(Vec::new());
         }
         (self.on_event)(Event::Learning);
+        let mut history = String::new();
+        for task in tasks {
+            for (i, feedback) in task.rejections.iter().enumerate() {
+                history += &format!("- {}: attempt {} rejected: {feedback}\n", task.title, i + 1);
+            }
+            history += &format!("- {}: passed on attempt {}\n", task.title, task.attempts);
+        }
         let prompt = format!(
             "From this run, suggest at most 3 one-sentence lessons that would prevent the same rejection in a \
              future task in this repository. Skip anything obvious, specific to this task or already known. \
@@ -226,10 +325,24 @@ impl Pipeline<'_> {
             self.memory_section()?
         );
         Ok(self
-            .claude
             .ask::<Lessons>(dir, &prompt, &lessons_schema())?
             .lessons)
     }
+}
+
+fn run_command(command: &str, dir: &Path) -> Result<process::Output> {
+    let mut cmd = process::shell(command);
+    cmd.current_dir(dir);
+    process::run(cmd, "", COMMAND_TIMEOUT)
+}
+
+fn command_log(out: &process::Output, max_chars: usize) -> String {
+    process::tail(&format!("{}\n{}", out.stdout, out.stderr), max_chars)
+}
+
+fn save(path: &Path, record: &Value) -> Result<()> {
+    fs::write(path, serde_json::to_string_pretty(record)?)?;
+    Ok(())
 }
 
 fn describe(task: &Task) -> String {
