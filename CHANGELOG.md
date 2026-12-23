@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.1
+- Fixed: a project in the sidebar could be opened but not folded again. Clicking it now does both, several can be open
+  at once, and XForge remembers which. To start a chat in a project, use its New chat button.
+
 ## 0.17.0
 - Continue: a run that was stopped, failed, hit a usage limit or was cut off when the app closed can go on from its last
   finished task. You can choose another agent first. A test that could not run can be tried again by itself.

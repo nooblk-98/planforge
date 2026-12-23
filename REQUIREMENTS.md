@@ -43,5 +43,6 @@ Go too). It starts folded.
   has no result cards, only a line. Publishing is in the panel too.
 - No test-command button under the composer.
 - "Run app" starts the project and shows it in a preview beside the chat.
+- Projects in the sidebar fold and unfold with a click, each on its own.
 - The sidebar has New, Search and Projects, and a right-click menu (rename, delete and so on).
 - XForge remembers what the user asks a project to always do, so it is said once.

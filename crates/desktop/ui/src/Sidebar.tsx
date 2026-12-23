@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Chat, type PastRun, type Project } from "./api";
 import { RowMenu } from "./RowMenu";
 import type { Session } from "./session";
@@ -36,7 +36,6 @@ type Props = {
   onSearch: () => void;
   onProjects: () => void;
   onSettings: () => void;
-  onProject: (path: string) => void;
   onRun: (path: string, run: PastRun | null) => void;
   onChat: (path: string, chat: Chat) => void;
   onChatDeleted: (id: string) => void;
@@ -72,9 +71,37 @@ function Item(props: { icon: ReactNode; label: string; hint?: string; active?: b
   );
 }
 
+type Folds = Record<string, boolean>;
+
+function readFolds(): Folds {
+  try {
+    return JSON.parse(localStorage.getItem("folds") ?? "{}") as Folds;
+  } catch {
+    return {};
+  }
+}
+
+/** Which projects show their chats. The user folds each one; until then only the selected one is open. */
+function useFolds(selected: string | null) {
+  const [folds, setFolds] = useState(readFolds);
+  const before = useRef(selected);
+  useEffect(() => localStorage.setItem("folds", JSON.stringify(folds)), [folds]);
+  useEffect(() => {
+    const last = before.current;
+    before.current = selected;
+    // Going to another project shows its chats and leaves the last one as it was. Starting the app folds nothing.
+    if (last && selected && last !== selected)
+      setFolds((all) => ({ ...all, [last]: all[last] ?? true, [selected]: true }));
+  }, [selected]);
+  const isOpen = (path: string) => folds[path] ?? path === selected;
+  const toggle = (path: string) => setFolds((all) => ({ ...all, [path]: !(all[path] ?? path === selected) }));
+  return { isOpen, toggle };
+}
+
 export function Sidebar(props: Props) {
   const { projects, session, past, tone = "idle", updater } = props;
   const now = useNow();
+  const { isOpen, toggle } = useFolds(props.selected);
   const [asking, setAsking] = useState<Asking | null>(null);
   const done = (work: Promise<unknown>) => {
     setAsking(null);
@@ -98,7 +125,7 @@ export function Sidebar(props: Props) {
 
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
         {projects.map((project) => {
-          const open = project.path === props.selected;
+          const open = isOpen(project.path);
           const runs = looseRuns(project, session?.branch);
           const here = session?.path === project.path ? session : null;
           const unsaved = here && !project.chats.some((c) => c.id === here.chat) ? here : null;
@@ -143,7 +170,8 @@ export function Sidebar(props: Props) {
                   <button
                     type="button"
                     title={project.path}
-                    onClick={() => props.onProject(project.path)}
+                    aria-expanded={open}
+                    onClick={() => toggle(project.path)}
                     className="flex h-7 w-full items-center gap-1.5 rounded-lg pr-8 pl-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-hover hover:text-foreground"
                   >
                     <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />

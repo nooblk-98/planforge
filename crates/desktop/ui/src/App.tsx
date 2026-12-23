@@ -688,7 +688,6 @@ export function App() {
           onSearch={() => setSearch(true)}
           onProjects={() => setPage("projects")}
           onSettings={openSettings}
-          onProject={openProject}
           onRun={openRun}
           onUpdate={() => setUpdating(true)}
           onChat={openChat}
