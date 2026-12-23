@@ -28,7 +28,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType};
 
 const AGENT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
@@ -213,7 +213,7 @@ async fn plan(
             setup,
         };
         remember(&project)?;
-        current.run = None;
+        let before = current.run.take();
         let from = current
             .last
             .clone()
@@ -239,6 +239,10 @@ async fn plan(
                 usage,
                 from,
             });
+        } else {
+            // A question after a run leaves that run there to be published.
+            current.run = before
+                .filter(|run| run.finished.is_some() && run.project.path == project.path);
         }
         Ok(plan)
     })
@@ -602,11 +606,44 @@ fn run_record(path: &Path, branch: &str) -> Result<(PathBuf, String)> {
     let id = branch
         .strip_prefix("planforge/")
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
-        .context("That is not a PlanForge run.")?;
+        .context("That is not an XForge run.")?;
     let runs = Memory::open(&memory::data_dir(), &git::root(path)?)?
         .dir
         .join("runs");
     Ok((runs.join(format!("{id}.json")), id.to_owned()))
+}
+
+/// What an earlier run changed, and whether the branch checked out now has it.
+#[tauri::command]
+async fn run_diff(path: PathBuf, branch: String) -> Result<Value, String> {
+    blocking(move || {
+        let (record, _) = run_record(&path, &branch)?;
+        let run: Value = serde_json::from_str(&fs::read_to_string(record)?)?;
+        let earlier = git::earlier(
+            &git::root(&path)?,
+            &branch,
+            run["base_commit"].as_str(),
+            run["tip_commit"].as_str(),
+        );
+        Ok(json!({ "diff": earlier.diff, "added": earlier.added, "kept": earlier.kept }))
+    })
+    .await
+}
+
+/// Tells the user, who is in another window, that a run needs them or has ended.
+#[tauri::command]
+async fn notify(handle: AppHandle, title: String, body: String) -> Result<(), String> {
+    blocking(move || {
+        let Some(window) = handle.get_webview_window("main") else {
+            return Ok(());
+        };
+        let _ = window.request_user_attention(Some(UserAttentionType::Informational));
+        process::notify(&title, &body, move || {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -944,7 +981,7 @@ async fn limits(cli: Cli) -> Result<Limits, String> {
     .await
 }
 
-/// The user let PlanForge ask OpenCode for their plan's usage, or took that back.
+/// The user let XForge ask OpenCode for their plan's usage, or took that back.
 #[tauri::command]
 async fn set_go_usage(allowed: bool) -> Result<(), String> {
     blocking(move || {
@@ -965,7 +1002,7 @@ async fn check_update() -> Result<Option<Update>, String> {
 #[tauri::command]
 async fn update_now(handle: AppHandle, app: State<'_, App>) -> Result<(), String> {
     with_run(&app, move |_| {
-        let found = update::check()?.context("PlanForge is already up to date.")?;
+        let found = update::check()?.context("XForge is already up to date.")?;
         update::install(&found)?;
         handle.exit(0);
         Ok(())
@@ -1008,6 +1045,8 @@ fn main() {
             data_folder,
             project_info,
             open_folder,
+            run_diff,
+            notify,
             stop,
             remove_project,
             stages,

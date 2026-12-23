@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.16.0
+- PlanForge is now called XForge, with a new logo. The update replaces the installed app and keeps your chats, settings
+  and memory. The command line is still `planforge`.
+- A calmer look: finished activity folds to one line, only chats that need a look are marked, menus and dialogs open
+  softly, and the dark theme is a soft black instead of pure black.
+- A new chat offers a few things to start with. Pointing at an icon says what it does and its shortcut, and every
+  project in the sidebar has its own New chat button.
+- The right side is one panel with tabs: Run, Changes and Preview. In a small window it lies over the chat instead of
+  squeezing it. Ctrl J shows or hides it, and Esc goes back from Changes or Preview.
+- The top bar says where a chat stands, such as working, needs your approval, not added yet or did not finish.
+- Send a message while a run is going: it waits above the message box and is sent when the run ends. It waits for you
+  if the run failed, was stopped or needs a decision. You can edit or remove it.
+- Windows tells you when a run needs you or ends while you are in another window. Turn it off in Settings, General.
+- Each chat keeps its own unsent message, and an error stays with the chat it belongs to.
+- Search finds chats by the name you gave them and by any message in them.
+- While a run works in one project, the other projects say so and show their own branch.
+- Branches and uncommitted changes are read again when you come back to the window.
+- A chat you open again shows its last run's changes, and so does an earlier run. Runs made before this version do not.
+- Changes have syntax colours. Plans, answers, memory and update notes are laid out instead of showing raw Markdown.
+- When git refuses to switch branch, you see which files are in the way.
+- The clock stops while a run waits for your approval. A small change says that it was not reviewed or tested.
+- The window no longer opens taller than the screen.
+
 ## 0.15.1
 - Fixed: after Stop, the chats, the branch switcher and OpenCode's usage disappeared until the next message.
 - A run whose test failed or could not run is no longer added to your branch by itself. The chat says why, and you can

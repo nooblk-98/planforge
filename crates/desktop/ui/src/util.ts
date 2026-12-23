@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { Chat, Project } from "./api";
 
 export const folderName = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
 
@@ -44,3 +45,48 @@ export const titleOf = (goal: string) => goal.split("\n")[0];
 
 /** The name the user gave a project, or else its folder's. */
 export const projectName = (project: { path: string; name?: string | null }) => project.name || folderName(project.path);
+
+/** A model's own name, without the provider in front of it. */
+export const modelName = (id: string) => id.split("/").pop() || id;
+
+export const chatTitle = (chat: Chat) => chat.title || titleOf(chat.turns[0]?.message ?? "Chat");
+
+/** How a reply starts when its run ended with an error. */
+export const UNFINISHED = "Did not finish: ";
+
+/** The runs to list on their own. One that belongs to a chat is inside it. */
+export function looseRuns(project: Project, also?: string) {
+  const inChats = new Set(project.chats.flatMap((c) => c.branches));
+  if (also) inChats.add(also);
+  const failed = new Set(
+    project.chats.flatMap((c) => c.turns.filter((t) => t.reply.startsWith(UNFINISHED)).map((t) => t.message)),
+  );
+  return project.runs.filter(
+    (run) => run.outcome !== "running" && !inChats.has(run.branch) && !(run.outcome !== "passed" && failed.has(run.goal)),
+  );
+}
+
+/** Changes twice a minute, for the times shown beside chats. */
+export function useNow() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+/** Whether the user wants to be told, by Windows, when a run needs them or ends. */
+export const notifies = () => localStorage.getItem("notify") !== "off";
+
+/** Whether the window is too narrow for the right panel to stand beside the chat. */
+export function useNarrow() {
+  const [query] = useState(() => matchMedia("(max-width: 1100px)"));
+  const [narrow, setNarrow] = useState(query.matches);
+  useEffect(() => {
+    const change = () => setNarrow(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, [query]);
+  return narrow;
+}

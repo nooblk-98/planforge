@@ -1,4 +1,4 @@
-# PlanForge
+# XForge
 
 By default Claude plans and reviews and OpenCode writes the code. Claude Code, OpenCode or Codex can run any stage,
 with the logins you already have. Ask a question and it just answers; describe a change and it plans it for your approval.
@@ -10,7 +10,7 @@ You need Git, Claude Code and OpenCode installed (Codex too if you choose it). S
     claude auth login
     opencode auth login
 
-**Desktop app:** download `PlanForge-…-setup.exe` from the
+**Desktop app:** download `XForge-…-setup.exe` from the
 [latest release](https://github.com/nooblk-98/planforge/releases/latest) and run it. It is not code-signed, so Windows
 may warn you: choose "More info", then "Run anyway".
 
@@ -24,7 +24,7 @@ Or, with Rust installed, build it from this folder:
 
 ## Use the desktop app
 
-Add any folder with code. It does not need git: for a folder without it, PlanForge keeps the history it needs in its
+Add any folder with code. It does not need git: for a folder without it, XForge keeps the history it needs in its
 own data folder. Describe a change, approve the plan and watch every file read, command and edit as it happens. Each
 run works on a copy and, when it finishes, is added to the branch you have checked out; Undo takes it back out. If its
 test fails or cannot run, it waits for you to add it. The branch is shown under the message box, where you can switch
@@ -54,7 +54,7 @@ command such as `--setup "npm ci"`. It must not change tracked files or leave fi
 
 You approve the plan first. Work happens on a new branch in a separate folder, so your files stay untouched.
 
-After each run PlanForge prints what Claude and OpenCode used, and saves a JSON record with the usage, attempts and
+After each run XForge prints what Claude and OpenCode used, and saves a JSON record with the usage, attempts and
 outcome. The dollar figures are the CLIs' estimates, not a subscription bill.
 
 Right-click a project or chat to rename or remove it. "Run the project" in the chat runs it with the Test stage's
@@ -75,7 +75,7 @@ A run shows one line per stage with a spinner, then a tick or a cross and the ti
 | Test | Claude | Runs what was built and reports whether it works. |
 | Publish | Claude | Writes the pull request. |
 
-After a passing run, if the repository has an `origin` remote, PlanForge asks before it writes the pull request, and
+After a passing run, if the repository has an `origin` remote, XForge asks before it writes the pull request, and
 asks again before it pushes. From your main branch, a pull request gets a new feature branch; from any other branch,
 that branch is used. It opens the pull request with the GitHub CLI (`gh`) if you have it. It never merges on GitHub.
 

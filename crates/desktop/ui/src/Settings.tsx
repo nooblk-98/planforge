@@ -6,10 +6,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { CLIS } from "./agents";
 import { api, CLI_NAMES, type Cli, type Project, type Stage, type StageName, type Status } from "./api";
 import { ModelPicker } from "./ModelPicker";
+import { Markdown } from "./Markdown";
 import { STAGES, TITLES } from "./steps";
-import { Button, cn, Dot, Input, Segmented, Spinner } from "./ui";
+import { Button, cn, Dot, Input, Keys, Logo, Segmented, Spinner } from "./ui";
 import type { Updater } from "./update";
-import { projectName, type Theme } from "./util";
+import { notifies, projectName, type Theme } from "./util";
 
 export const SECTIONS = [
   { id: "general", label: "General", icon: <Monitor /> },
@@ -20,6 +21,15 @@ export const SECTIONS = [
   { id: "memory", label: "Memory", icon: <BrainCircuit /> },
   { id: "about", label: "About", icon: <Info /> },
 ] as const;
+
+const SHORTCUTS = [
+  ["Ctrl N", "New chat"],
+  ["Ctrl K", "Search"],
+  ["Ctrl B", "Sidebar"],
+  ["Ctrl J", "Right panel"],
+  ["Ctrl ,", "Settings"],
+  ["Esc", "Back"],
+];
 
 export type Section = (typeof SECTIONS)[number]["id"];
 
@@ -98,6 +108,7 @@ type Props = {
 export function Settings(props: Props) {
   const { section, stages, statuses, updater } = props;
   const [data, setData] = useState("");
+  const [notify, setNotify] = useState(notifies);
   useEffect(() => {
     api.dataFolder().then(setData, () => {});
   }, []);
@@ -117,9 +128,37 @@ export function Settings(props: Props) {
               ]}
             />
           </Row>
+          <Row title="Notifications" detail="Windows tells you when a run needs you or ends while you are in another window.">
+            <Segmented
+              value={notify ? "on" : "off"}
+              onChange={(value) => {
+                localStorage.setItem("notify", value);
+                setNotify(value === "on");
+              }}
+              options={[
+                { value: "on", label: "On" },
+                { value: "off", label: "Off" },
+              ]}
+            />
+          </Row>
           <Rounds onError={props.onError} />
-          <Row title="Data folder" detail={data} />
-          <Row title="Shortcuts" detail="Ctrl N new run · Ctrl K search · Ctrl , settings · Esc back" />
+          <Row title="Data folder" detail={data}>
+            <Button size="sm" onClick={() => void api.openFolder(data).catch((e) => props.onError(String(e)))}>
+              <FolderOpen /> Open
+            </Button>
+          </Row>
+<Row
+            title="Shortcuts"
+            detail={
+              <span className="mt-1.5 grid grid-cols-2 gap-x-8 gap-y-1.5">
+                {SHORTCUTS.map(([keys, what]) => (
+                  <span key={keys} className="flex items-center justify-between">
+                    {what} <Keys keys={keys} />
+                  </span>
+                ))}
+              </span>
+            }
+          />
         </Group>
       )}
 
@@ -156,7 +195,7 @@ export function Settings(props: Props) {
               </Row>
             );
           })}
-          <Row title="Signing in" detail="Each agent keeps its own sign-in. PlanForge does not read your password or keys, except your OpenCode Go key if you turn on its usage." />
+          <Row title="Signing in" detail="Each agent keeps its own sign-in. XForge does not read your password or keys, except your OpenCode Go key if you turn on its usage." />
         </Group>
       )}
 
@@ -184,11 +223,17 @@ export function Settings(props: Props) {
         </Group>
       )}
 
-      {section === "memory" && <MemorySection projects={props.projects} />}
+      {section === "memory" && <MemorySection projects={props.projects} onError={props.onError} />}
 
       {section === "about" && (
         <Group title="About">
-          <Row title={`PlanForge ${updater.version}`} detail={updater.status || "Checks for updates at start and every six hours."}>
+          <Row
+            title={
+              <>
+                <Logo className="size-6" /> XForge <span className="font-normal text-muted-foreground">{updater.version}</span>
+              </>
+            }
+            detail={updater.status || "Checks for updates at start and every six hours."}>
             {updater.update ? (
               <Button variant="primary" size="sm" onClick={props.onUpdate}>
                 Update to v{updater.update.version}
@@ -199,7 +244,7 @@ export function Settings(props: Props) {
               </Button>
             )}
           </Row>
-          <Row title="Open source" detail="Colors and layout follow T3 Code (MIT, T3 Tools Inc.). PlanForge is not affiliated with it." />
+          <Row title="Open source" detail="Colors and layout follow T3 Code (MIT, T3 Tools Inc.). XForge is not affiliated with it." />
         </Group>
       )}
     </div>
@@ -360,7 +405,7 @@ function ProjectRow({ project, onRefresh, onError }: { project: Project; onRefre
   );
 }
 
-function MemorySection({ projects }: { projects: Project[] }) {
+function MemorySection({ projects, onError }: { projects: Project[]; onError: (e: string) => void }) {
   const [memories, setMemories] = useState<Record<string, { folder: string; text: string }>>({});
   useEffect(() => {
     for (const p of projects) {
@@ -373,16 +418,32 @@ function MemorySection({ projects }: { projects: Project[] }) {
   return (
     <>
       {projects.map((p) => (
-        <Group key={p.path} title={projectName(p)}>
-          <div className="p-4">
-            <pre className="m-0 font-sans text-sm whitespace-pre-wrap">
-              {memories[p.path]?.text.trim() || "Nothing remembered yet."}
-            </pre>
-            <p className="mt-3 mb-0 text-xs break-all text-muted-foreground">Edit the files in {memories[p.path]?.folder}</p>
+        <Group
+          key={p.path}
+          title={projectName(p)}
+          action={
+            memories[p.path] && (
+              <Button
+                variant="muted"
+                size="sm"
+                title="The files can be edited there"
+                onClick={() => void api.openFolder(memories[p.path]!.folder).catch((e) => onError(String(e)))}
+              >
+                <FolderOpen /> Open files
+              </Button>
+            )
+          }
+        >
+          <div className="p-4 text-sm leading-relaxed">
+            {memories[p.path]?.text.trim() ? (
+              <Markdown text={memories[p.path]!.text} />
+            ) : (
+              <span className="text-muted-foreground">Nothing remembered yet.</span>
+            )}
           </div>
         </Group>
       ))}
-      {!projects.length && <p className="text-sm text-muted-foreground">Add a project to see what PlanForge remembers about it.</p>}
+      {!projects.length && <p className="text-sm text-muted-foreground">Add a project to see what XForge remembers about it.</p>}
     </>
   );
 }

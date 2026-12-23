@@ -65,7 +65,7 @@ export function UsageCard({ statuses, busy }: { statuses: Partial<Record<Cli, St
           className="flex flex-1 items-center gap-2 py-1 text-left"
           onClick={() => setOpen((wasOpen = !open))}
         >
-          <Gauge className="size-4" /> Usage
+          <Gauge className="size-4" /> <span className="flex-1">Usage</span>
           <ChevronDown className={cn("size-3.5 text-muted-foreground", !open && "-rotate-90")} />
         </button>
         {open && (

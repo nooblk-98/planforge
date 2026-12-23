@@ -1,4 +1,4 @@
-//! Reads GitHub's list of releases to tell whether a newer PlanForge exists. No network here.
+//! Reads GitHub's list of releases to tell whether a newer XForge exists. No network here.
 use serde::Serialize;
 use serde_json::Value;
 
@@ -82,7 +82,7 @@ mod tests {
     fn release(tag: &str, host: &str) -> Value {
         let url = |n: &str| format!("https://{host}/{REPOSITORY}/releases/download/{tag}/{n}");
         json!({"tag_name": tag, "body": format!("notes for {tag}"), "assets": [
-            {"name": "PlanForge-setup.exe", "browser_download_url": url("PlanForge-setup.exe")},
+            {"name": "XForge-setup.exe", "browser_download_url": url("XForge-setup.exe")},
             {"name": "SHA256SUMS.txt", "browser_download_url": url("SHA256SUMS.txt")},
         ]})
     }

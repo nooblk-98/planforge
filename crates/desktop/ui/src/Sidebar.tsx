@@ -17,9 +17,9 @@ import { useState, type ReactNode } from "react";
 import { api, type Chat, type PastRun, type Project } from "./api";
 import { RowMenu } from "./RowMenu";
 import type { Session } from "./session";
-import { Button, cn, Dialog, Dot, Input } from "./ui";
+import { Button, cn, Dialog, Dot, Input, Keys, Logo, type Tone } from "./ui";
 import type { Updater } from "./update";
-import { ago, projectName, titleOf } from "./util";
+import { ago, chatTitle, looseRuns, projectName, titleOf, useNow } from "./util";
 
 type Props = {
   projects: Project[];
@@ -27,7 +27,8 @@ type Props = {
   page: string;
   session: Session | null;
   past: PastRun | null;
-  busy: boolean;
+  /** Where the chat in `session` stands, when that is worth a mark. */
+  tone?: Tone;
   updater: Updater;
   onNew: () => void;
   onSearch: () => void;
@@ -64,13 +65,14 @@ function Item(props: { icon: ReactNode; label: string; hint?: string; active?: b
     >
       {props.icon}
       <span className="flex-1 truncate">{props.label}</span>
-      {props.hint && <kbd className="font-sans text-[10px] text-muted-foreground opacity-0 group-hover:opacity-100">{props.hint}</kbd>}
+      {props.hint && <Keys keys={props.hint} className="opacity-0 group-hover:opacity-100" />}
     </button>
   );
 }
 
 export function Sidebar(props: Props) {
-  const { projects, session, past, busy, updater } = props;
+  const { projects, session, past, tone = "idle", updater } = props;
+  const now = useNow();
   const [asking, setAsking] = useState<Asking | null>(null);
   const done = (work: Promise<unknown>) => {
     setAsking(null);
@@ -80,20 +82,22 @@ export function Sidebar(props: Props) {
   return (
     <aside className="flex min-h-0 w-64 shrink-0 flex-col border-r bg-sidebar p-2">
       <div className="flex items-center gap-2 px-2.5 pt-1 pb-3 text-sm font-semibold">
-        <span className="grid size-5 place-items-center rounded-md bg-primary text-[9px] font-bold text-white">PF</span>
-        PlanForge
+        <Logo className="size-6" />
+        XForge
       </div>
-      <Item icon={<Plus />} label="New" hint="Ctrl N" onClick={props.onNew} />
+      <Item icon={<Plus />} label="New chat" hint="Ctrl N" onClick={props.onNew} />
       <Item icon={<Search />} label="Search" hint="Ctrl K" onClick={props.onSearch} />
-      <Item icon={<GalleryVerticalEnd />} label="Projects" active={props.page === "projects"} onClick={props.onProjects} />
+      <Item
+        icon={<GalleryVerticalEnd />}
+        label="Projects"
+        active={props.page === "projects"}
+        onClick={props.onProjects}
+      />
 
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
         {projects.map((project) => {
           const open = project.path === props.selected;
-          // A run that belongs to a chat is inside it, not a chat of its own.
-          const inChats = new Set(project.chats.flatMap((c) => c.branches));
-          if (session?.result) inChats.add(session.result.branch);
-          const runs = project.runs.filter((run) => !inChats.has(run.branch) && run.outcome !== "running");
+          const runs = looseRuns(project, session?.result?.branch);
           const here = session?.path === project.path ? session : null;
           const unsaved = here && !project.chats.some((c) => c.id === here.chat) ? here : null;
           return (
@@ -133,30 +137,43 @@ export function Sidebar(props: Props) {
                   },
                 ]}
               >
-                <button
-                  type="button"
-                  title={project.path}
-                  onClick={() => props.onProject(project.path)}
-                  className="flex h-7 w-full items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-hover"
-                >
-                  <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
-                  <Folder className="size-3.5" />
-                  <span className="truncate">{projectName(project)}</span>
-                </button>
+                <div className="group relative">
+                  <button
+                    type="button"
+                    title={project.path}
+                    onClick={() => props.onProject(project.path)}
+                    className="flex h-7 w-full items-center gap-1.5 rounded-lg pr-8 pl-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-hover hover:text-foreground"
+                  >
+                    <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
+                    <Folder className="size-3.5" />
+                    <span className="min-w-0 flex-1 truncate text-left">{projectName(project)}</span>
+                    {/* Its chats are folded away, so the project says that one is at work. */}
+                    {!open && here && (tone === "running" || tone === "warning") && <Dot tone={tone} />}
+                  </button>
+                  <Button
+                    variant="muted"
+                    size="icon"
+                    title={`New chat in ${projectName(project)}`}
+                    className="absolute top-0.5 right-1 size-6 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5"
+                    onClick={() => props.onNewIn(project.path)}
+                  >
+                    <Plus />
+                  </Button>
+                </div>
               </RowMenu>
               {open && (
                 <div className="ml-3.5 flex flex-col gap-px border-l pl-1.5">
                   {unsaved && (
                     <Thread
                       title={titleOf(unsaved.goal)}
-                      tone={busy ? "running" : "idle"}
+                      tone={tone}
                       active={props.page === "thread" && !past}
                       onClick={() => props.onRun(project.path, null)}
                     />
                   )}
                   {project.chats.map((chat) => {
                     const open = here?.chat === chat.id;
-                    const title = chat.title || titleOf(chat.turns[0]?.message ?? "Chat");
+                    const title = chatTitle(chat);
                     return (
                       <RowMenu
                         key={chat.id}
@@ -181,17 +198,19 @@ export function Sidebar(props: Props) {
                               setAsking({
                                 kind: "delete",
                                 title: "Delete this chat?",
-                                detail: "It leaves the list with its runs' copies of the files. Your folder and its branches stay as they are.",
+                                detail:
+                                  "It leaves the list with its runs' copies of the files. Your folder and its branches stay as they are.",
                                 confirm: "Delete",
-                                run: () => api.deleteChat(project.path, chat.id).then(() => props.onChatDeleted(chat.id)),
+                                run: () =>
+                                  api.deleteChat(project.path, chat.id).then(() => props.onChatDeleted(chat.id)),
                               }),
                           },
                         ]}
                       >
                         <Thread
                           title={title}
-                          time={ago(chat.id)}
-                          tone={open && busy ? "running" : "success"}
+                          time={ago(chat.id, now)}
+                          tone={open ? tone : "idle"}
                           active={props.page === "thread" && !past && open}
                           onClick={() => props.onChat(project.path, chat)}
                         />
@@ -224,22 +243,23 @@ export function Sidebar(props: Props) {
                               title: "Delete this chat?",
                               detail: `It leaves the list and its copy of the files is removed. Your folder stays as it is, and the branch ${run.branch} is kept.`,
                               confirm: "Delete",
-                              run: () => api.deleteRun(project.path, run.branch).then(() => props.onDeleted(run.branch)),
+                              run: () =>
+                                api.deleteRun(project.path, run.branch).then(() => props.onDeleted(run.branch)),
                             }),
                         },
                       ]}
                     >
                       <Thread
                         title={run.title || titleOf(run.goal)}
-                        time={ago(run.branch)}
-                        tone={run.outcome === "passed" ? "success" : "error"}
+                        time={ago(run.branch, now)}
+                        tone={run.outcome === "passed" ? "idle" : "error"}
                         active={props.page === "thread" && past?.branch === run.branch}
                         onClick={() => props.onRun(project.path, run)}
                       />
                     </RowMenu>
                   ))}
                   {!runs.length && !project.chats.length && !unsaved && (
-                    <span className="px-2 py-1 text-xs text-muted-foreground">No runs yet</span>
+                    <span className="px-2 py-1 text-xs text-muted-foreground">No chats yet</span>
                   )}
                 </div>
               )}
@@ -257,7 +277,13 @@ export function Sidebar(props: Props) {
           <ArrowUpCircle className="size-4" /> Update to v{updater.update.version}
         </button>
       )}
-      <Item icon={<Settings />} label="Settings" hint="Ctrl ," active={props.page === "settings"} onClick={props.onSettings} />
+      <Item
+        icon={<Settings />}
+        label="Settings"
+        hint="Ctrl ,"
+        active={props.page === "settings"}
+        onClick={props.onSettings}
+      />
 
       <Dialog open={!!asking} title={asking?.title ?? ""} onClose={() => setAsking(null)}>
         {asking?.kind === "rename" && (
@@ -268,7 +294,12 @@ export function Sidebar(props: Props) {
               done(asking.save(asking.value));
             }}
           >
-            <Input autoFocus value={asking.value} onChange={(e) => setAsking({ ...asking, value: e.target.value })} />
+            <Input
+              autoFocus
+              onFocus={(e) => e.target.select()}
+              value={asking.value}
+              onChange={(e) => setAsking({ ...asking, value: e.target.value })}
+            />
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setAsking(null)}>
                 Cancel
@@ -286,7 +317,7 @@ export function Sidebar(props: Props) {
               <Button variant="ghost" onClick={() => setAsking(null)}>
                 Cancel
               </Button>
-              <Button variant="primary" onClick={() => done(asking.run())}>
+              <Button variant="danger" onClick={() => done(asking.run())}>
                 {asking.confirm}
               </Button>
             </div>
@@ -297,7 +328,7 @@ export function Sidebar(props: Props) {
   );
 }
 
-function Thread(props: { title: string; time?: string; tone: "success" | "error" | "running" | "idle"; active: boolean; onClick: () => void }) {
+function Thread(props: { title: string; time?: string; tone: Tone; active: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -307,7 +338,10 @@ function Thread(props: { title: string; time?: string; tone: "success" | "error"
         props.active ? "bg-sidebar-active shadow-xs" : "text-muted-foreground hover:bg-sidebar-hover",
       )}
     >
-      <Dot tone={props.tone} />
+      {/* Only a chat that needs a look gets a mark. */}
+      <span className={cn("grid", props.tone === "idle" && "invisible")}>
+        <Dot tone={props.tone} />
+      </span>
       <span className="min-w-0 flex-1 truncate">{props.title}</span>
       {props.time && <span className="text-[10px] text-muted-foreground tabular-nums">{props.time}</span>}
     </button>

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-/// Where the history of a folder without git is kept: in PlanForge's own data, so
+/// Where the history of a folder without git is kept: in XForge's own data, so
 /// nothing is added to the folder itself.
 fn shadow_path(dir: &Path) -> PathBuf {
     let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
@@ -24,7 +24,7 @@ fn shadow_of(dir: &Path) -> Option<PathBuf> {
     shadow.join("HEAD").is_file().then_some(shadow)
 }
 
-/// A folder the user never set up git in. PlanForge tracks it from outside.
+/// A folder the user never set up git in. XForge tracks it from outside.
 pub fn is_plain(dir: &Path) -> bool {
     shadow_of(dir).is_some()
 }
@@ -73,17 +73,18 @@ fn reason(stderr: &str) -> String {
         .lines()
         .filter(|l| !l.starts_with("warning:") && !l.trim().is_empty())
         .collect();
+    // Git names the files a complaint is about on indented lines below it.
     let serious: Vec<&str> = lines
         .iter()
         .copied()
         .filter(|l| {
-            ["fatal:", "error:", "CONFLICT"]
+            ["fatal:", "error:", "CONFLICT", "\t"]
                 .iter()
                 .any(|p| l.starts_with(p))
         })
         .collect();
     let shown = if serious.is_empty() { &lines } else { &serious };
-    process::tail(&shown[..shown.len().min(3)].join("\n"), 400)
+    process::tail(&shown[..shown.len().min(8)].join("\n"), 600)
 }
 
 pub fn root(dir: &Path) -> Result<PathBuf> {
@@ -103,7 +104,7 @@ pub fn files(dir: &Path) -> Result<Vec<String>> {
 
 /// Left out of the first commit when the folder has no `.gitignore` of its own.
 const IGNORE: &str =
-    "# Added by PlanForge\n.env\n.env.*\n*.pem\n*.key\nnode_modules/\ntarget/\ndist/\nbuild/\n\
+    "# Added by XForge\n.env\n.env.*\n*.pem\n*.key\nnode_modules/\ntarget/\ndist/\nbuild/\n\
 .venv/\nvenv/\n__pycache__/\n";
 
 /// The repository to use for the folder the user chose, or `None` when it has to be
@@ -111,7 +112,7 @@ const IGNORE: &str =
 pub fn usable(dir: &Path) -> Result<Option<PathBuf>> {
     if locate::off_limits(dir) {
         bail!(
-            "PlanForge does not work in your home folder, Documents, Desktop, Downloads, a drive or a \
+            "XForge does not work in your home folder, Documents, Desktop, Downloads, a drive or a \
              system folder. Make a folder for the project and choose that."
         );
     }
@@ -135,7 +136,7 @@ const MAX_FILES: usize = 5_000;
 const MAX_BYTES: u64 = 500_000_000;
 
 /// Makes a folder ready, so each run can work on its own copy, and returns the root to
-/// use. A folder without git stays that way: its history is kept in PlanForge's data.
+/// use. A folder without git stays that way: its history is kept in XForge's data.
 /// Nothing outside the chosen folder is read, and a failure leaves no trace.
 pub fn prepare(dir: &Path) -> Result<PathBuf> {
     if let Some(found) = usable(dir)? {
@@ -195,7 +196,7 @@ fn check_size(dir: &Path) -> Result<()> {
 /// Commits need a name. Set one for this repository only, when the user has none.
 fn set_identity(dir: &Path) -> Result<()> {
     for (key, value) in [
-        ("user.name", "PlanForge"),
+        ("user.name", "XForge"),
         ("user.email", "planforge@localhost"),
     ] {
         if git(dir, &["config", key]).is_err() {
@@ -256,7 +257,7 @@ pub enum Applied {
 /// branch. With no `keep`, a clash changes nothing and names the files.
 pub fn apply(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Applied> {
     if !branch.starts_with("planforge/") {
-        bail!("only a PlanForge run can be applied");
+        bail!("only an XForge run can be applied");
     }
     snapshot(repo)?;
     set_identity(repo)?;
@@ -439,7 +440,7 @@ pub fn current_branch(repo: &Path) -> Result<Option<String>> {
     Ok((!name.is_empty()).then_some(name))
 }
 
-/// Removes a worktree of PlanForge's, and its branch when one is named.
+/// Removes a worktree of XForge's, and its branch when one is named.
 pub fn remove_worktree(repo: &Path, path: &Path, branch: Option<&str>) -> Result<()> {
     git(
         repo,
@@ -472,7 +473,22 @@ pub fn switch(repo: &Path, branch: &str) -> Result<()> {
     if !branches(repo)?.iter().any(|name| name == branch) {
         bail!("there is no branch called {branch}");
     }
-    git(repo, &["switch", "-q", branch]).map(drop)
+    let Err(error) = git(repo, &["switch", "-q", branch]) else {
+        return Ok(());
+    };
+    let message = error.to_string();
+    let files: Vec<&str> = message
+        .lines()
+        .filter_map(|line| line.strip_prefix('\t'))
+        .collect();
+    if files.is_empty() {
+        return Err(error);
+    }
+    bail!(
+        "Still on this branch: switching to {branch} would overwrite your changes in {}. \
+         Commit or undo them first.",
+        files.join(", ")
+    )
 }
 
 /// The branch `origin` treats as its main one, when it says.
@@ -530,6 +546,42 @@ pub fn diff_since(worktree: &Path, base: &str) -> Result<String> {
         worktree,
         &["diff", "--no-ext-diff", "--no-color", base, "HEAD"],
     )
+}
+
+/// An earlier run, read back from its commits.
+pub struct Earlier {
+    pub diff: String,
+    /// The branch checked out now has all of it.
+    pub added: bool,
+    /// Its own branch is still there. Adding a run removes it.
+    pub kept: bool,
+}
+
+/// `base` and `tip` are where the run started and ended, when its record says so.
+pub fn earlier(repo: &Path, branch: &str, base: Option<&str>, tip: Option<&str>) -> Earlier {
+    let commit = |name: &str| {
+        let name = format!("{name}^{{commit}}");
+        git(repo, &["rev-parse", "-q", "--verify", &name])
+            .ok()
+            .map(|id| id.trim().to_owned())
+    };
+    let own = commit(&format!("refs/heads/{branch}"));
+    let kept = own.is_some();
+    // A commit nothing refers to any more can be cleaned up by git, so either may be gone.
+    let (base, tip) = (base.and_then(commit), own.or_else(|| tip.and_then(commit)));
+    let ahead = |tip: &String| git(repo, &["rev-list", "--count", &format!("HEAD..{tip}")]);
+    let added = tip
+        .as_ref()
+        .is_some_and(|tip| ahead(tip).is_ok_and(|n| n.trim() == "0"));
+    let diff = match (&base, &tip) {
+        (Some(base), Some(tip)) => git(
+            repo,
+            &["diff", "--no-ext-diff", "--no-color", base, tip, "--"],
+        )
+        .unwrap_or_default(),
+        _ => String::new(),
+    };
+    Earlier { diff, added, kept }
 }
 
 pub fn has_origin(repo: &Path) -> Result<bool> {

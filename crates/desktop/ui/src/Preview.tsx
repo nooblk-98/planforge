@@ -1,13 +1,13 @@
-import { ExternalLink, Play, RotateCw, Square, X } from "lucide-react";
+import { CircleStop, ExternalLink, Play, RotateCw } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Button, Input, Spinner } from "./ui";
 
 /** The project that was started from this window. */
 export type App = {
   path: string;
-  /** Run again with this; empty lets PlanForge work it out. */
+  /** Run again with this; empty lets XForge work it out. */
   command: string;
-  /** What actually ran. Null while starting, or when PlanForge serves the pages. */
+  /** What actually ran. Null while starting, or when XForge serves the pages. */
   ran: string | null;
   url: string | null;
   log: string[];
@@ -26,7 +26,6 @@ type Props = {
   onStop: () => void;
   onReload: () => void;
   onBrowser: (url: string) => void;
-  onClose: () => void;
 };
 
 export function Preview({ app, ...on }: Props) {
@@ -35,8 +34,8 @@ export function Preview({ app, ...on }: Props) {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [app.log]);
   return (
-    <aside className="flex w-[46%] min-w-96 shrink-0 flex-col border-l">
-      <div className="flex h-13 shrink-0 items-center gap-1 border-b px-2">
+    <>
+      <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
         <span className="min-w-0 flex-1 truncate px-1 font-mono text-xs" title={app.url ?? ""}>
           {app.url ?? (app.running ? "Starting…" : "Not running")}
         </span>
@@ -51,17 +50,14 @@ export function Preview({ app, ...on }: Props) {
           </>
         )}
         {app.running ? (
-          <Button variant="muted" size="icon" title="Stop the app" onClick={on.onStop}>
-            <Square />
+          <Button variant="muted" size="sm" className="hover:text-error" title="Stop the app" onClick={on.onStop}>
+            <CircleStop /> Stop
           </Button>
         ) : (
-          <Button variant="muted" size="icon" title="Run the app" onClick={on.onStart}>
-            <Play />
+          <Button variant="muted" size="sm" title="Run the app" onClick={on.onStart}>
+            <Play /> Run
           </Button>
         )}
-        <Button variant="muted" size="icon" title="Close preview" onClick={on.onClose}>
-          <X />
-        </Button>
       </div>
       <form
         className="flex items-center gap-2 border-b px-3 py-2"
@@ -72,7 +68,7 @@ export function Preview({ app, ...on }: Props) {
       >
         <Input
           value={app.command}
-          placeholder={app.ran ?? "Run command (empty: PlanForge works it out)"}
+          placeholder={app.ran ?? "Run command (empty: XForge works it out)"}
           className="font-mono text-xs"
           onChange={(e) => on.onCommand(e.target.value)}
         />
@@ -106,6 +102,6 @@ export function Preview({ app, ...on }: Props) {
       <pre ref={log} className="m-0 h-36 shrink-0 overflow-auto border-t px-3 py-2 font-mono text-[11px] leading-4 whitespace-pre-wrap text-muted-foreground">
         {app.log.join("\n")}
       </pre>
-    </aside>
+    </>
   );
 }

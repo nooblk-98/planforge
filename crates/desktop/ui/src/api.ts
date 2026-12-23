@@ -52,6 +52,8 @@ export type PastRun = {
   outcome: string;
   error?: string | null;
   seconds?: number;
+  /** What testing it showed. */
+  app_test?: { passed: boolean; ran: boolean; report: string } | null;
   tasks?: { title: string; passed: boolean; attempts: number; rejections: string[] }[];
 };
 
@@ -115,6 +117,9 @@ export const api = {
   deleteChat: (path: string, id: string) => invoke<void>("delete_chat", { path, id }),
   addRemote: (path: string, url: string) => invoke<void>("add_remote", { path, url }),
   commitFolder: (path: string, message: string) => invoke<void>("commit_folder", { path, message }),
+  /** What an earlier run changed, whether the folder has it, and whether its branch is still there to add. */
+  runDiff: (path: string, branch: string) => invoke<{ diff: string; added: boolean; kept: boolean }>("run_diff", { path, branch }),
+  notify: (title: string, body: string) => invoke<void>("notify", { title, body }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   execute: () => invoke<Result>("execute"),
   draft: () => invoke<Draft>("draft"),
@@ -157,7 +162,7 @@ export const api = {
   setPrompt: (stage: StageName, prompt: string | null) => invoke<Stage[]>("set_prompt", { stage, prompt }),
   rounds: () => invoke<number>("rounds"),
   setRounds: (rounds: number) => invoke<void>("set_rounds", { rounds }),
-  /** `command` is what ran; null when PlanForge serves the pages itself. */
+  /** `command` is what ran; null when XForge serves the pages itself. */
   runApp: (path: string, command: string) =>
     invoke<{ command: string | null; copy: boolean }>("run_app", { path, command }),
   stopApp: () => invoke<void>("stop_app"),

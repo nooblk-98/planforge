@@ -1,6 +1,6 @@
 //! Starts the user's project so it can be seen. No model is involved: the command comes
 //! from the user or from the project's own `package.json`, and a plain web page is
-//! served by PlanForge itself.
+//! served by XForge itself.
 use crate::process;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
@@ -38,7 +38,7 @@ pub fn detect(dir: &Path, own: &str) -> Result<Launch> {
         }
     }
     bail!(
-        "PlanForge could not tell how to start this project: there is no index.html or package.json \
+        "XForge could not tell how to start this project: there is no index.html or package.json \
          script. Type a run command, such as `python app.py`, and run again."
     )
 }

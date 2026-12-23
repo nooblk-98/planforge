@@ -50,26 +50,45 @@
 
 .dark {
   color-scheme: dark;
-  --background: #000;
+  --background: #0e0e10;
   --foreground: var(--color-neutral-100);
-  --card: color-mix(in srgb, var(--color-neutral-950) 97%, #fff);
-  --popover: color-mix(in srgb, var(--color-neutral-950) 97%, #fff);
+  --card: #161619;
+  --popover: #1b1b1f;
   --primary: oklch(0.571 0.21 264);
   --muted: rgb(255 255 255 / 3%);
   --muted-foreground: var(--color-neutral-400);
   --accent: rgb(255 255 255 / 5%);
   --border: rgb(255 255 255 / 8%);
   --input: rgb(255 255 255 / 11%);
-  --sidebar: color-mix(in srgb, var(--color-neutral-950) 97%, #fff);
+  --sidebar: #131316;
   --sidebar-hover: rgb(255 255 255 / 4%);
   --sidebar-active: rgb(255 255 255 / 7%);
-  --message: color-mix(in srgb, var(--color-neutral-950) 92%, #fff);
+  --message: #232328;
 }
+
+/* Menus, dialogs and tips open softly from where they belong. */
+.pop { transition: opacity 120ms ease-out, scale 120ms ease-out; transform-origin: var(--transform-origin); }
+.pop[data-starting-style], .pop[data-ending-style] { opacity: 0; scale: 0.97; }
+.fade { transition: opacity 120ms ease-out; }
+.fade[data-starting-style], .fade[data-ending-style] { opacity: 0; }
+.slide { animation: slide 160ms ease-out; }
+@keyframes slide { from { translate: 24px 0; opacity: 0; } }
+
+.tok-comment { color: var(--muted-foreground); font-style: italic; }
+.tok-string { color: var(--color-emerald-700); }
+.tok-number { color: var(--color-amber-700); }
+.tok-keyword { color: var(--color-violet-700); }
+.dark .tok-string { color: var(--color-emerald-300); }
+.dark .tok-number { color: var(--color-amber-300); }
+.dark .tok-keyword { color: var(--color-violet-300); }
 
 @layer base {
   * { border-color: var(--border); }
   body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-sans); font-size: 14px; -webkit-font-smoothing: antialiased; }
+  code, pre, .font-mono { font-variant-ligatures: none; }
   button:not(:disabled) { cursor: pointer; }
+  :focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: 1px; }
+  @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; } .slide { animation: none; } }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-thumb { background: var(--input); border-radius: 99px; }
 }

@@ -21,7 +21,7 @@ fn get(url: &str) -> Result<Vec<u8>> {
         .build()
         .into();
     // GitHub requires a User-Agent. It says nothing about the user.
-    let mut response = agent.get(url).header("User-Agent", "PlanForge").call()?;
+    let mut response = agent.get(url).header("User-Agent", "XForge").call()?;
     Ok(response
         .body_mut()
         .with_config()
@@ -54,7 +54,7 @@ pub fn install(found: &Update) -> Result<()> {
     let dir = std::env::temp_dir().join("planforge-update");
     fs::create_dir_all(&dir)?;
     // A fixed name: the one from the release must not choose where this is written.
-    let path = dir.join("PlanForge-setup.exe");
+    let path = dir.join("XForge-setup.exe");
     fs::write(&path, bytes)?;
     Command::new(path)
         .spawn()

@@ -1,6 +1,6 @@
 //! Claude Code as planner and reviewer, using the CLI's own sign-in.
 //!
-//! PlanForge never reads, stores or sends Claude credentials. It starts the
+//! XForge never reads, stores or sends Claude credentials. It starts the
 //! unmodified `claude` program, which uses the login from `claude auth login`.
 use crate::{
     account::{sorted_efforts, Model},

@@ -73,11 +73,11 @@ jobs:
           awk -v want="## ${TAG#v}" '$0 == want {on=1; next} /^## / {on=0} on' CHANGELOG.md > dist/NOTES.md
           test -s dist/NOTES.md || { echo "CHANGELOG.md has no section for $TAG"; exit 1; }
           cp target/release/planforge.exe README.md THIRD_PARTY_NOTICES.md dist/
-          cp target/release/bundle/nsis/*-setup.exe "dist/PlanForge-$TAG-windows-x64-setup.exe"
+          cp target/release/bundle/nsis/*-setup.exe "dist/XForge-$TAG-windows-x64-setup.exe"
           cd dist
           ./planforge.exe --version
           7z a "planforge-$TAG-windows-x64.zip" planforge.exe README.md THIRD_PARTY_NOTICES.md
-          sha256sum planforge.exe "planforge-$TAG-windows-x64.zip" "PlanForge-$TAG-windows-x64-setup.exe" > SHA256SUMS.txt
-          gh release create "$TAG" "PlanForge-$TAG-windows-x64-setup.exe" planforge.exe \
+          sha256sum planforge.exe "planforge-$TAG-windows-x64.zip" "XForge-$TAG-windows-x64-setup.exe" > SHA256SUMS.txt
+          gh release create "$TAG" "XForge-$TAG-windows-x64-setup.exe" planforge.exe \
             "planforge-$TAG-windows-x64.zip" SHA256SUMS.txt \
-            --target "$GITHUB_SHA" --title "PlanForge $TAG" --notes-file NOTES.md
+            --target "$GITHUB_SHA" --title "XForge $TAG" --notes-file NOTES.md
