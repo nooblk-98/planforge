@@ -1,5 +1,6 @@
 // The few controls the app needs, styled like T3 Code's.
 import { Dialog as Base } from "@base-ui/react/dialog";
+import { Tooltip } from "@base-ui/react/tooltip";
 import { Check, ChevronDown, Copy, LoaderCircle } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 
@@ -18,7 +19,42 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   size?: "sm" | "md" | "icon";
 };
 
-export function Button({ variant = "outline", size = "md", className, ...props }: ButtonProps) {
+/** The app's mark. The same drawing makes the window, installer and taskbar icons. */
+export const Logo = ({ className }: { className?: string }) => (
+  <img src="/icon.svg" alt="" draggable={false} className={cn("shrink-0 select-none", className)} />
+);
+
+/** Keys drawn as keys: "Ctrl B" is two of them. */
+export const Keys = ({ keys, className }: { keys: string; className?: string }) => (
+  <span className={cn("inline-flex gap-0.5", className)}>
+    {keys.split(" ").map((key) => (
+      <kbd key={key} className="min-w-4.5 rounded border bg-muted px-1 text-center font-sans text-[10px] leading-4 text-muted-foreground">
+        {key}
+      </kbd>
+    ))}
+  </span>
+);
+
+/** A button that is only an icon says what it does when pointed at. "(Ctrl B)" at the end is its shortcut. */
+export function Button({ title, ...props }: ButtonProps) {
+  if (props.size !== "icon" || !title) return <Plain title={title} {...props} />;
+  const [, text, keys] = /^(.*?)(?: \((Ctrl .+)\))?$/.exec(title)!;
+  return (
+    <Tooltip.Root>
+      <Tooltip.Trigger render={<Plain aria-label={text} {...props} />} />
+      <Tooltip.Portal>
+        <Tooltip.Positioner sideOffset={6} className="z-60">
+          <Tooltip.Popup className="flex items-center gap-2 rounded-md border bg-popover px-2 py-1 text-xs shadow-lg pop">
+            {text}
+            {keys && <Keys keys={keys} />}
+          </Tooltip.Popup>
+        </Tooltip.Positioner>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  );
+}
+
+function Plain({ variant = "outline", size = "md", className, ...props }: ButtonProps) {
   return (
     <button
       type="button"
@@ -62,7 +98,7 @@ export function Segmented<T extends string>(props: {
           onClick={() => props.onChange(o.value)}
           className={cn(
             "flex h-6 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium [&_svg]:size-3.5",
-            props.value === o.value ? "bg-popover shadow-xs" : "text-muted-foreground",
+            props.value === o.value ? "bg-popover shadow-xs dark:bg-white/10" : "text-muted-foreground hover:text-foreground",
           )}
         >
           {o.label}
@@ -116,10 +152,10 @@ export function Dialog(props: {
   return (
     <Base.Root open={props.open} onOpenChange={(open) => !open && props.onClose()}>
       <Base.Portal>
-        <Base.Backdrop className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs" />
+        <Base.Backdrop className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs fade" />
         <Base.Popup
           className={cn(
-            "fixed top-[14vh] left-1/2 z-50 w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border bg-popover p-5 shadow-2xl outline-none",
+            "fixed top-[14vh] left-1/2 z-50 w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border bg-popover p-5 shadow-2xl outline-none pop",
             props.className,
           )}
         >

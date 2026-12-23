@@ -606,7 +606,7 @@ fn run_record(path: &Path, branch: &str) -> Result<(PathBuf, String)> {
     let id = branch
         .strip_prefix("planforge/")
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
-        .context("That is not a PlanForge run.")?;
+        .context("That is not an XForge run.")?;
     let runs = Memory::open(&memory::data_dir(), &git::root(path)?)?
         .dir
         .join("runs");
@@ -981,7 +981,7 @@ async fn limits(cli: Cli) -> Result<Limits, String> {
     .await
 }
 
-/// The user let PlanForge ask OpenCode for their plan's usage, or took that back.
+/// The user let XForge ask OpenCode for their plan's usage, or took that back.
 #[tauri::command]
 async fn set_go_usage(allowed: bool) -> Result<(), String> {
     blocking(move || {
@@ -1002,7 +1002,7 @@ async fn check_update() -> Result<Option<Update>, String> {
 #[tauri::command]
 async fn update_now(handle: AppHandle, app: State<'_, App>) -> Result<(), String> {
     with_run(&app, move |_| {
-        let found = update::check()?.context("PlanForge is already up to date.")?;
+        let found = update::check()?.context("XForge is already up to date.")?;
         update::install(&found)?;
         handle.exit(0);
         Ok(())

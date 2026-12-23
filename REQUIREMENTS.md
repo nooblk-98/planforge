@@ -1,10 +1,11 @@
 # Requirements
 
-What the owner has asked PlanForge to do or be. Add each new ask here, and check the list before a release.
+What the owner has asked XForge to do or be. Add each new ask here, and check the list before a release.
 
 ## Shape
 - A CLI and a Windows desktop app over the same engine. Public repository.
-- The interface follows T3 Code and other open-source coding desktop apps, with PlanForge's own name and branding.
+- The interface follows T3 Code and other open-source coding desktop apps, with XForge's own name and branding.
+- The app is called XForge (owner, 2026-12-23), and has a proper logo of its own.
 - Components and arrangement are as good as in other desktop AI clients: one right panel with tabs, a clear state for
   each chat, nothing misleading, and usable in a small window, light and dark.
 - Windows notifications when a run needs the user or ends while they are in another window, with a switch in Settings.
@@ -40,4 +41,4 @@ Go too). It starts folded.
 - No test-command button under the composer.
 - "Run app" starts the project and shows it in a preview beside the chat.
 - The sidebar has New, Search and Projects, and a right-click menu (rename, delete and so on).
-- PlanForge remembers what the user asks a project to always do, so it is said once.
+- XForge remembers what the user asks a project to always do, so it is said once.

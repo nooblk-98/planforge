@@ -147,7 +147,7 @@ pub fn from_go(body: &Value) -> Result<Vec<Window>> {
     .collect();
     anyhow::ensure!(
         !windows.is_empty(),
-        "OpenCode's usage answer has a form PlanForge does not know"
+        "OpenCode's usage answer has a form XForge does not know"
     );
     Ok(windows)
 }

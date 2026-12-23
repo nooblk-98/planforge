@@ -224,7 +224,7 @@ fn strip_colors(text: &str) -> String {
     plain
 }
 
-/// PlanForge makes the commits and nothing here may publish work.
+/// XForge makes the commits and nothing here may publish work.
 /// These rules limit mistakes; they are not a sandbox. The last matching rule wins,
 /// and `json!` sorts keys, which puts `*` first.
 fn config(skills: Option<&SkillSet>) -> String {

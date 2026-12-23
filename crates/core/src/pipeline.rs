@@ -756,7 +756,7 @@ impl Pipeline<'_> {
 
     fn lessons(&self, dir: &Path, tasks: &[TaskResult]) -> Result<Vec<String>> {
         // With no rejection there is nothing to learn, so skip the Claude call.
-        // PlanForge's own checks say nothing about the project.
+        // XForge's own checks say nothing about the project.
         let said = |feedback: &&String| !feedback.starts_with(NOTHING_CHANGED);
         if !tasks
             .iter()

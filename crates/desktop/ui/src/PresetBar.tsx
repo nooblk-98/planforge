@@ -15,7 +15,7 @@ type Props = {
   onSkills: () => void;
 };
 
-const POPUP = "rounded-xl border bg-popover shadow-xl outline-none";
+const POPUP = "rounded-xl border bg-popover shadow-xl outline-none pop";
 
 const summary = (stage: Stage) =>
   [CLI_NAMES[stage.cli], stage.model ? modelName(stage.model) : "default model", stage.effort].filter(Boolean).join(" · ");

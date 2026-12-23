@@ -31,7 +31,7 @@ pub fn read() -> Result<Vec<limits::Window>> {
     for address in ADDRESSES {
         let mut response = agent
             .get(address)
-            .header("User-Agent", "PlanForge")
+            .header("User-Agent", "XForge")
             .header("Authorization", &format!("Bearer {key}"))
             .call()
             .context("Could not reach opencode.ai")?;
@@ -46,5 +46,5 @@ pub fn read() -> Result<Vec<limits::Window>> {
             status => bail!("OpenCode could not report usage (HTTP {status})."),
         }
     }
-    bail!("OpenCode no longer reports usage at the address PlanForge knows.")
+    bail!("OpenCode no longer reports usage at the address XForge knows.")
 }

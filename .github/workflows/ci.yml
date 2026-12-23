@@ -36,6 +36,13 @@ jobs:
         working-directory: crates/desktop
         shell: bash
         run: ./ui/node_modules/.bin/tauri build
+      # The app was called PlanForge up to 0.15.1. Its users get XForge through the updater,
+      # and must be left with one app and all of their data.
+      - name: Update an installed PlanForge
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./crates/desktop/test-update.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: planforge-desktop-windows

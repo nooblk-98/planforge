@@ -128,8 +128,13 @@ function Feed({ lines, busy, waiting }: { lines: Line[]; busy: boolean; waiting?
   }, [lines, shown]);
   if (!lines.length && !busy) return null;
   return (
-    <div className="rounded-xl border bg-card">
-      <button type="button" onClick={() => setOpen(!shown)} className="flex h-9 w-full items-center gap-2 px-3 text-left text-sm">
+    <div className={cn("rounded-xl border", shown ? "bg-card" : "border-transparent")}>
+      <button
+        type="button"
+        aria-expanded={shown}
+        onClick={() => setOpen(!shown)}
+        className={cn("flex h-9 items-center gap-2 rounded-xl px-3 text-left text-sm", shown ? "w-full" : "-ml-3 text-muted-foreground hover:bg-accent hover:text-foreground")}
+      >
         {waiting ? (
           <CirclePause className="size-4 text-warning" />
         ) : busy ? (
@@ -138,21 +143,23 @@ function Feed({ lines, busy, waiting }: { lines: Line[]; busy: boolean; waiting?
           <Check className="size-4 text-muted-foreground" />
         )}
         <span className="shrink-0 font-medium">{waiting ? "Waiting for you" : busy ? "Working" : "Activity"}</span>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+        <span className={cn("min-w-0 truncate text-xs text-muted-foreground", shown && "flex-1")}>
           {shown ? "" : `${lines.length} ${lines.length === 1 ? "step" : "steps"}`}
         </span>
         <ChevronDown className={cn("size-3 text-muted-foreground", !shown && "-rotate-90")} />
       </button>
       {shown && (
-        <div ref={box} className="max-h-80 overflow-y-auto border-t px-3 py-2 font-mono text-xs leading-5">
+        <div ref={box} className="max-h-80 overflow-y-auto border-t px-3 py-2 text-xs leading-5">
           {lines.map((line, i) =>
             line.text.startsWith("> ") ? (
-              <pre key={i} className="m-0 mb-1 ml-3 border-l pl-2 whitespace-pre-wrap text-muted-foreground/70">
+              <pre key={i} className="m-0 mb-1 ml-14 border-l pl-2 font-mono text-[11px] whitespace-pre-wrap text-muted-foreground">
                 {line.text.slice(2)}
               </pre>
             ) : (
               <div key={i} className="flex gap-2 break-all">
-                <span className="w-12 shrink-0 text-muted-foreground/60">{TITLES[line.stage]}</span>
+                <span className="w-12 shrink-0 text-muted-foreground/70">
+                  {line.stage === lines[i - 1]?.stage ? "" : TITLES[line.stage]}
+                </span>
                 <span className="min-w-0 whitespace-pre-wrap">{line.text}</span>
               </div>
             ),
@@ -441,20 +448,38 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
       {result && (
         <>
           {result.tried && <Tested tried={result.tried} />}
-          <p className="m-0 flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">
-            <Check className={cn("size-4", applied.includes(result.branch) && "text-success")} />
-            {applied.includes(result.branch)
-              ? `Added to ${current ?? "your folder"}.`
-              : result.held
-                ? result.tried
-                  ? `Not added to ${current ?? "your folder"}, because ${result.tried.ran ? "the test did not pass. Send a message to have it fixed, or" : "the test could not run. You can"}`
-                  : `Not added to ${current ?? "your folder"}, because the work before it did not pass a test. You can`
-                : "Done, but not added to your folder yet."}
-            {plan?.direct && " It was a small change, so it was not reviewed or tested."}
-            <button type="button" className="text-foreground underline underline-offset-2" onClick={onShowPanel}>
-              {applied.includes(result.branch) ? "Run, undo or publish it" : result.held ? "add it anyway" : "Add it"} in the right panel
-            </button>
-          </p>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <span className="flex min-w-60 flex-1 items-start gap-1.5">
+              {applied.includes(result.branch) ? (
+                <Check className="mt-0.5 size-4 shrink-0 text-success" />
+              ) : (
+                <CirclePause className="mt-0.5 size-4 shrink-0 text-warning" />
+              )}
+              <span>
+                {applied.includes(result.branch)
+                  ? `Added to ${current ?? "your folder"}.`
+                  : result.held
+                    ? result.tried
+                      ? `Not added to ${current ?? "your folder"}, because ${result.tried.ran ? "the test did not pass. Send a message to have it fixed, or add it anyway." : "the test could not run."}`
+                      : `Not added to ${current ?? "your folder"}, because the work before it did not pass a test.`
+                    : "Done, but not added to your folder yet."}
+                {plan?.direct && " It was a small change, so it was not reviewed or tested."}
+              </span>
+            </span>
+            <span className="flex gap-1.5">
+              {!applied.includes(result.branch) && (
+                <Button size="sm" disabled={busy} onClick={() => onApply(result.branch)}>
+                  {result.held ? "Add it anyway" : "Add it"}
+                </Button>
+              )}
+              <Button size="sm" onClick={onChanges}>
+                See changes
+              </Button>
+              <Button variant="ghost" size="sm" title="Undo, commit, push or open a pull request" onClick={onShowPanel}>
+                More
+              </Button>
+            </span>
+          </div>
           {result.lessons.map((lesson) => (
             <div key={lesson} className={cn(CARD, "flex items-center gap-3 py-3")}>
               <Lightbulb className="size-4 shrink-0 text-warning" />

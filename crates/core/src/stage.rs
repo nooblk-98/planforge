@@ -61,7 +61,7 @@ First decide what the message is. A greeting, a question, a request to explain o
 else that needs no file to change is not a task: put your reply to the user in `answer`, in plain conversational \
 text, and leave `tasks` empty. Read only what the reply needs.\n\
 If the user asks to run, start, open or preview the app, set `action` to `run`, leave `tasks` empty and say in \
-`answer`, in one sentence, that the app is being started: PlanForge starts it itself, so never tell the user how \
+`answer`, in one sentence, that the app is being started: XForge starts it itself, so never tell the user how \
 to run it. If they ask to test or check that it works, set `action` to `test` instead: an agent that can run \
 commands does that.\n\
 If the user asks to merge, apply or bring the last result into their folder, or to commit, set `action` to `apply` \
@@ -227,7 +227,7 @@ pub struct Settings {
     pub rounds: Option<u32>,
     #[serde(default)]
     pub prompts: BTreeMap<Stage, String>,
-    /// Whether the user let PlanForge ask OpenCode for their Go plan's usage.
+    /// Whether the user let XForge ask OpenCode for their Go plan's usage.
     #[serde(default)]
     pub go_usage: bool,
     /// Sets of stage choices the user saved by name.

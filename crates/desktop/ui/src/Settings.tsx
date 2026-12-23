@@ -8,7 +8,7 @@ import { api, CLI_NAMES, type Cli, type Project, type Stage, type StageName, typ
 import { ModelPicker } from "./ModelPicker";
 import { Markdown } from "./Markdown";
 import { STAGES, TITLES } from "./steps";
-import { Button, cn, Dot, Input, Segmented, Spinner } from "./ui";
+import { Button, cn, Dot, Input, Keys, Logo, Segmented, Spinner } from "./ui";
 import type { Updater } from "./update";
 import { notifies, projectName, type Theme } from "./util";
 
@@ -21,6 +21,15 @@ export const SECTIONS = [
   { id: "memory", label: "Memory", icon: <BrainCircuit /> },
   { id: "about", label: "About", icon: <Info /> },
 ] as const;
+
+const SHORTCUTS = [
+  ["Ctrl N", "New chat"],
+  ["Ctrl K", "Search"],
+  ["Ctrl B", "Sidebar"],
+  ["Ctrl J", "Right panel"],
+  ["Ctrl ,", "Settings"],
+  ["Esc", "Back"],
+];
 
 export type Section = (typeof SECTIONS)[number]["id"];
 
@@ -138,7 +147,18 @@ export function Settings(props: Props) {
               <FolderOpen /> Open
             </Button>
           </Row>
-          <Row title="Shortcuts" detail="Ctrl N new chat · Ctrl K search · Ctrl B sidebar · Ctrl J right panel · Ctrl , settings · Esc back" />
+<Row
+            title="Shortcuts"
+            detail={
+              <span className="mt-1.5 grid grid-cols-2 gap-x-8 gap-y-1.5">
+                {SHORTCUTS.map(([keys, what]) => (
+                  <span key={keys} className="flex items-center justify-between">
+                    {what} <Keys keys={keys} />
+                  </span>
+                ))}
+              </span>
+            }
+          />
         </Group>
       )}
 
@@ -175,7 +195,7 @@ export function Settings(props: Props) {
               </Row>
             );
           })}
-          <Row title="Signing in" detail="Each agent keeps its own sign-in. PlanForge does not read your password or keys, except your OpenCode Go key if you turn on its usage." />
+          <Row title="Signing in" detail="Each agent keeps its own sign-in. XForge does not read your password or keys, except your OpenCode Go key if you turn on its usage." />
         </Group>
       )}
 
@@ -207,7 +227,13 @@ export function Settings(props: Props) {
 
       {section === "about" && (
         <Group title="About">
-          <Row title={`PlanForge ${updater.version}`} detail={updater.status || "Checks for updates at start and every six hours."}>
+          <Row
+            title={
+              <>
+                <Logo className="size-6" /> XForge <span className="font-normal text-muted-foreground">{updater.version}</span>
+              </>
+            }
+            detail={updater.status || "Checks for updates at start and every six hours."}>
             {updater.update ? (
               <Button variant="primary" size="sm" onClick={props.onUpdate}>
                 Update to v{updater.update.version}
@@ -218,7 +244,7 @@ export function Settings(props: Props) {
               </Button>
             )}
           </Row>
-          <Row title="Open source" detail="Colors and layout follow T3 Code (MIT, T3 Tools Inc.). PlanForge is not affiliated with it." />
+          <Row title="Open source" detail="Colors and layout follow T3 Code (MIT, T3 Tools Inc.). XForge is not affiliated with it." />
         </Group>
       )}
     </div>
@@ -417,7 +443,7 @@ function MemorySection({ projects, onError }: { projects: Project[]; onError: (e
           </div>
         </Group>
       ))}
-      {!projects.length && <p className="text-sm text-muted-foreground">Add a project to see what PlanForge remembers about it.</p>}
+      {!projects.length && <p className="text-sm text-muted-foreground">Add a project to see what XForge remembers about it.</p>}
     </>
   );
 }

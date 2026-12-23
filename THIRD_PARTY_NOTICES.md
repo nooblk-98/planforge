@@ -2,7 +2,7 @@
 
 `crates/core/src/locate.rs` follows an approach from T3 Code (https://github.com/pingdotgg/t3code).
 The desktop app's color tokens, layout and settings structure (`crates/desktop/ui`) also follow T3 Code.
-PlanForge is unofficial and not affiliated with T3 Tools Inc.
+XForge is unofficial and not affiliated with T3 Tools Inc.
 
 MIT License
 

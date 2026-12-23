@@ -30,7 +30,7 @@ export function SidePanel({ side, tabs, over, onSide, onClose, children }: Props
       <aside
         className={cn(
           "flex min-h-0 shrink-0 flex-col border-l bg-background",
-          over ? "absolute inset-y-0 right-0 z-30 max-w-[85vw] shadow-2xl" : "relative max-w-[60vw]",
+          over ? "slide absolute inset-y-0 right-0 z-30 max-w-[85vw] shadow-2xl" : "relative max-w-[60vw]",
         )}
         style={{ width: fixed ? 328 : wide }}
       >
@@ -58,7 +58,7 @@ export function SidePanel({ side, tabs, over, onSide, onClose, children }: Props
             </button>
           ))}
           <span className="flex-1" />
-          <Button variant="muted" size="icon" title="Hide this panel" onClick={onClose}>
+          <Button variant="muted" size="icon" title="Hide this panel (Ctrl J)" onClick={onClose}>
             <X />
           </Button>
         </div>

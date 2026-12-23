@@ -62,6 +62,13 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - Better components and layout, queued messages and notifications (owner, 2026-12-23, "Do all"). The queue lives in the
   window (`App.tsx`, `goesOn` in `session.ts`) and only ever follows the chat on screen. Notifications are Windows
   toasts (`process::notify`); a debug build shows them under PowerShell's name.
+- The app was renamed from PlanForge to XForge (owner, 2026-12-23). Only what people see changed. Kept on purpose: the
+  data folder `%APPDATA%\PlanForge`, `PLANFORGE_*` variables, the `planforge` command and crates, `planforge/<id>`
+  branches, the bundle identifier `dev.planforge.desktop` (window data and notifications hang on it) and the repository
+  name, which the updater in installed copies asks for. Windows sees a new product name as a new app, so
+  `crates/desktop/installer.nsh` removes the old one. `test-update.ps1` checks that in CI by updating a real 0.15.1.
+- The logo is `crates/desktop/icons/icon.svg` (copied to `ui/public/`). The other icons are made from it with
+  `tauri icon` on a 1024 px PNG.
 - Run records keep `base_commit` and `tip_commit`, because adding a run deletes its branch. An earlier run's changes
   are read back from them (`git::earlier`). Older records have neither.
 - OpenCode Go usage reads the Go key from OpenCode's `auth.json`, only after the user turns it on. Not yet tried

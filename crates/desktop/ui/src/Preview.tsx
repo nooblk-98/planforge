@@ -5,9 +5,9 @@ import { Button, Input, Spinner } from "./ui";
 /** The project that was started from this window. */
 export type App = {
   path: string;
-  /** Run again with this; empty lets PlanForge work it out. */
+  /** Run again with this; empty lets XForge work it out. */
   command: string;
-  /** What actually ran. Null while starting, or when PlanForge serves the pages. */
+  /** What actually ran. Null while starting, or when XForge serves the pages. */
   ran: string | null;
   url: string | null;
   log: string[];
@@ -68,7 +68,7 @@ export function Preview({ app, ...on }: Props) {
       >
         <Input
           value={app.command}
-          placeholder={app.ran ?? "Run command (empty: PlanForge works it out)"}
+          placeholder={app.ran ?? "Run command (empty: XForge works it out)"}
           className="font-mono text-xs"
           onChange={(e) => on.onCommand(e.target.value)}
         />

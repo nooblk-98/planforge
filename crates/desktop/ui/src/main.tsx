@@ -1,6 +1,7 @@
 import "@fontsource-variable/inter";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { Tooltip } from "@base-ui/react/tooltip";
 import { App } from "./App";
 import "./theme.css";
 
@@ -13,6 +14,8 @@ document.addEventListener("contextmenu", (e) => {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <Tooltip.Provider delay={400}>
+      <App />
+    </Tooltip.Provider>
   </StrictMode>,
 );

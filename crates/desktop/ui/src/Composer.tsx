@@ -42,6 +42,8 @@ type Props = {
   queue: Queued[];
   /** They stopped following by themselves, so the user decides. */
   paused: boolean;
+  /** A suggestion the user picked, to put in the box. */
+  starter: { text: string } | null;
   onUnqueue: (id: number) => void;
   onSendNow: () => void;
   onStages: (stages: Stage[]) => void;
@@ -88,6 +90,12 @@ export function Composer(props: Props) {
     if (goal || files.length) drafts.set(draftKey, { goal, files });
     else drafts.delete(draftKey);
   }, [draftKey, goal, files]);
+
+  useEffect(() => {
+    if (!props.starter) return;
+    setGoal(props.starter.text);
+    box.current?.focus();
+  }, [props.starter]);
 
   const attach = (paths: string[]) => setFiles((current) => [...new Set([...current, ...paths])]);
 
@@ -209,7 +217,7 @@ export function Composer(props: Props) {
       )}
       <div
         className={cn(
-          "@container rounded-2xl border bg-card p-2.5 shadow-lg shadow-black/5 focus-within:border-input dark:shadow-black/60",
+          "@container rounded-2xl border bg-card p-2.5 shadow-lg shadow-black/5 transition-[border-color,box-shadow] focus-within:border-primary/50 focus-within:ring-3 focus-within:ring-primary/10 dark:shadow-black/60",
           dragging && "border-dashed border-primary",
         )}
       >
@@ -307,7 +315,7 @@ export function Composer(props: Props) {
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Positioner side="top" align="start" sideOffset={4} className="z-30">
-              <Menu.Popup className="max-h-72 min-w-56 overflow-y-auto rounded-xl border bg-popover p-1 shadow-xl outline-none">
+              <Menu.Popup className="max-h-72 min-w-56 overflow-y-auto rounded-xl border bg-popover p-1 shadow-xl outline-none pop">
                 {props.projects.map((p) => (
                   <Menu.Item key={p.path} title={p.path} className={ITEM} onClick={() => props.onProject(p.path)}>
                     <Folder />
@@ -337,7 +345,7 @@ export function Composer(props: Props) {
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Positioner side="top" align="start" sideOffset={4} className="z-30">
-              <Menu.Popup className="w-72 rounded-xl border bg-popover p-1 shadow-xl outline-none">
+              <Menu.Popup className="w-72 rounded-xl border bg-popover p-1 shadow-xl outline-none pop">
                 {LEVELS.map((level) => (
                   <Menu.Item
                     key={level.id}
@@ -367,7 +375,7 @@ export function Composer(props: Props) {
             </Menu.Trigger>
             <Menu.Portal>
               <Menu.Positioner side="top" align="end" sideOffset={4} className="z-30">
-                <Menu.Popup className="max-h-72 min-w-56 overflow-y-auto rounded-xl border bg-popover p-1 shadow-xl outline-none">
+                <Menu.Popup className="max-h-72 min-w-56 overflow-y-auto rounded-xl border bg-popover p-1 shadow-xl outline-none pop">
                   {info.branches.map((name) => (
                     <Menu.Item key={name} className={ITEM} onClick={() => name !== info.branch && props.onSwitch(name)}>
                       <GitBranch />

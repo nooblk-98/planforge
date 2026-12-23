@@ -96,7 +96,7 @@ export function ModelPicker({ stage, statuses, onStages, onError, label, variant
       />
       <Popover.Portal>
         <Popover.Positioner sideOffset={6} align="start" className="z-50">
-          <Popover.Popup className="flex h-96 w-[28rem] overflow-hidden rounded-xl border bg-popover shadow-xl outline-none">
+          <Popover.Popup className="flex h-96 w-[28rem] overflow-hidden rounded-xl border bg-popover shadow-xl outline-none pop">
             <div className="flex w-28 shrink-0 flex-col gap-0.5 border-r bg-muted p-1.5">
               {stage.choices.map((c) => (
                 <button

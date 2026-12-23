@@ -75,8 +75,8 @@ export function Search(props: Props) {
   return (
     <Dialog.Root open={props.open} onOpenChange={(open) => !open && props.onClose()}>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs" />
-        <Dialog.Popup className="fixed top-[12vh] left-1/2 z-50 w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-2xl border bg-popover shadow-2xl outline-none">
+        <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs fade" />
+        <Dialog.Popup className="fixed top-[12vh] left-1/2 z-50 w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-2xl border bg-popover shadow-2xl outline-none pop">
           <div className="flex items-center gap-2.5 border-b px-3.5">
             <Icon className="size-4 text-muted-foreground" />
             <input

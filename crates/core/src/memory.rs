@@ -1,4 +1,4 @@
-//! What PlanForge knows about one project, as plain Markdown the user can edit.
+//! What XForge knows about one project, as plain Markdown the user can edit.
 use anyhow::Result;
 use std::env;
 use std::fs;
@@ -19,7 +19,8 @@ pub struct Memory {
     pub dir: PathBuf,
 }
 
-/// `%APPDATA%\PlanForge` on Windows; override with PLANFORGE_HOME.
+/// `%APPDATA%\PlanForge` on Windows; override with PLANFORGE_HOME. The folder keeps the
+/// app's first name, so nobody's chats and settings are left behind.
 pub fn data_dir() -> PathBuf {
     if let Some(dir) = env::var_os("PLANFORGE_HOME") {
         return PathBuf::from(dir);

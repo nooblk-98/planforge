@@ -11,7 +11,7 @@ export function RowMenu({ actions, children }: { actions: Action[]; children: Re
       <ContextMenu.Trigger>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="z-40">
-          <ContextMenu.Popup className="min-w-48 rounded-xl border bg-popover p-1 shadow-xl outline-none">
+          <ContextMenu.Popup className="min-w-48 rounded-xl border bg-popover p-1 shadow-xl outline-none pop">
             {actions.map((action) => (
               <ContextMenu.Item
                 key={action.label}

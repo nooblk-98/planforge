@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- PlanForge is now called XForge, with a new logo. The update replaces the installed app and keeps your chats, settings
+  and memory. The command line is still `planforge`.
+- A calmer look: finished activity folds to one line, only chats that need a look are marked, menus and dialogs open
+  softly, and the dark theme is a soft black instead of pure black.
+- A new chat offers a few things to start with. Pointing at an icon says what it does and its shortcut, and every
+  project in the sidebar has its own New chat button.
 - The right side is one panel with tabs: Run, Changes and Preview. In a small window it lies over the chat instead of
   squeezing it. Ctrl J shows or hides it, and Esc goes back from Changes or Preview.
 - The top bar says where a chat stands, such as working, needs your approval, not added yet or did not finish.

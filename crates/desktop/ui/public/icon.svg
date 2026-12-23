@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Two brackets that meet as an X: what was planned, and what is built. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5b7cff" />
+      <stop offset="1" stop-color="#2a2fd0" />
+    </linearGradient>
+    <linearGradient id="heat" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffc65c" />
+      <stop offset="1" stop-color="#ff8a3d" />
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#tile)" />
+  <g transform="translate(512 512) scale(1.14) translate(-512 -512)">
+    <path d="M250 270h150l200 242-200 242H250l200-242z" fill="#fff" />
+    <path d="M774 270H640l-98 118 67 81zM774 754H640l-98-118 67-81z" fill="url(#heat)" />
+  </g>
+</svg>

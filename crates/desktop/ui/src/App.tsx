@@ -28,7 +28,7 @@ import { SidePanel, type Side } from "./SidePanel";
 import { Sidebar } from "./Sidebar";
 import { addLine, apply, ask, feedLine, freshSteps, settle, type Line, type RunEvent, type Steps } from "./steps";
 import { Live, Past, Publish } from "./Thread";
-import { Badge, Button, Dialog } from "./ui";
+import { Badge, Button, Dialog, Logo } from "./ui";
 import { useUpdate } from "./update";
 import { chatTitle, notifies, projectName, titleOf, UNFINISHED, useNarrow, useTheme } from "./util";
 
@@ -63,6 +63,13 @@ const chatSession = (path: string, chat: Chat): Session => ({
 
 /** A failure already shown in its chat, so it needs no message below. */
 class Told extends Error {}
+
+/** Something to begin with, for an empty chat. */
+const STARTERS = [
+  "Explain how this project is put together",
+  "Look for bugs and tell me what you find",
+  "Add tests for the parts that have none",
+];
 
 /** What Windows says when a chat stops working and the user is in another window. */
 const NEWS = {
@@ -340,6 +347,7 @@ export function App() {
   };
 
   const [composing, setComposing] = useState(true);
+  const [starter, setStarter] = useState<{ text: string } | null>(null);
   /** Shows something else in the middle. What went wrong before stays behind. */
   const go = (to: { path?: string; past?: PastRun | null; composing: boolean }) => {
     if (to.path) setSelected(to.path);
@@ -348,6 +356,7 @@ export function App() {
     setPage("thread");
     setSide("run");
     setDrawer(false);
+    setStarter(null);
     setError("");
     atEnd.current = true;
   };
@@ -557,12 +566,7 @@ export function App() {
       <main className="flex min-w-0 flex-1 flex-col">
         {page === "thread" && project && (
           <header className="@container flex h-13 shrink-0 items-center gap-2 border-b px-3">
-            <Button
-              variant="muted"
-              size="icon"
-              title="Show or hide the sidebar (Ctrl B)"
-              onClick={() => setSidebar(!sidebar)}
-            >
+            <Button variant="muted" size="icon" title="Sidebar (Ctrl B)" onClick={() => setSidebar(!sidebar)}>
               <PanelLeft />
             </Button>
             <span
@@ -587,12 +591,7 @@ export function App() {
             >
               <Play /> {here?.running ? "Show app" : "Run app"}
             </Button>
-            <Button
-              variant="muted"
-              size="icon"
-              title="Show or hide the right panel (Ctrl J)"
-              onClick={() => showPanel(!panelShown)}
-            >
+            <Button variant="muted" size="icon" title="Right panel (Ctrl J)" onClick={() => showPanel(!panelShown)}>
               <PanelRight />
             </Button>
           </header>
@@ -646,6 +645,7 @@ export function App() {
         >
           {!project && (
             <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+              <Logo className="mb-1 size-16" />
               <h1 className="m-0 text-2xl font-semibold">Ask anything, or describe a change.</h1>
               <p className="m-0 text-muted-foreground">Add a folder with your code to start.</p>
               <Button variant="primary" onClick={addProject}>
@@ -696,7 +696,8 @@ export function App() {
                   }
                 />
               ) : (
-                <div className="m-auto text-center">
+                <div className="m-auto flex flex-col items-center text-center">
+                  <Logo className="mb-4 size-12" />
                   <h1 className="m-0 mb-1 text-2xl font-semibold">What should we build in {projectName(project)}?</h1>
                   <p className="m-0 text-muted-foreground">
                     Questions get an answer.{" "}
@@ -704,6 +705,18 @@ export function App() {
                       ? "A change is planned, built, tested and added to your folder without asking."
                       : "For a change, you approve the plan before anything is written."}
                   </p>
+                  <div className="mt-5 flex flex-wrap justify-center gap-2">
+                    {STARTERS.map((text) => (
+                      <Button
+                        key={text}
+                        size="sm"
+                        className="h-8 px-3 font-normal"
+                        onClick={() => setStarter({ text })}
+                      >
+                        {text}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -731,6 +744,7 @@ export function App() {
               busy && session && !live ? { title: chatName(session), open: () => openRun(session.path, null) } : null
             }
             info={info}
+            starter={starter}
             queue={live ? waiting : []}
             paused={!busy && !follows}
             onUnqueue={(id) => setQueue((all) => all.filter((q) => q.id !== id))}
@@ -852,7 +866,7 @@ export function App() {
         </ul>
         <p className="text-sm leading-relaxed text-muted-foreground">
           Your folder has its own version of these. Choose which to keep. Everything else from the run is applied either
-          way, and nothing of yours is lost: replaced files stay in PlanForge's backup or your folder's history.
+          way, and nothing of yours is lost: replaced files stay in XForge's backup or your folder's history.
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setClash(null)}>
@@ -899,7 +913,7 @@ export function App() {
 
       <Dialog
         open={updating && !!updater.update}
-        title={`PlanForge v${updater.update?.version} is available`}
+        title={`XForge v${updater.update?.version} is available`}
         onClose={() => setUpdating(false)}
       >
         <div className="max-h-[45vh] overflow-auto text-sm leading-relaxed">

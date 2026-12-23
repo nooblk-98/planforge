@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-/// Where the history of a folder without git is kept: in PlanForge's own data, so
+/// Where the history of a folder without git is kept: in XForge's own data, so
 /// nothing is added to the folder itself.
 fn shadow_path(dir: &Path) -> PathBuf {
     let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
@@ -24,7 +24,7 @@ fn shadow_of(dir: &Path) -> Option<PathBuf> {
     shadow.join("HEAD").is_file().then_some(shadow)
 }
 
-/// A folder the user never set up git in. PlanForge tracks it from outside.
+/// A folder the user never set up git in. XForge tracks it from outside.
 pub fn is_plain(dir: &Path) -> bool {
     shadow_of(dir).is_some()
 }
@@ -104,7 +104,7 @@ pub fn files(dir: &Path) -> Result<Vec<String>> {
 
 /// Left out of the first commit when the folder has no `.gitignore` of its own.
 const IGNORE: &str =
-    "# Added by PlanForge\n.env\n.env.*\n*.pem\n*.key\nnode_modules/\ntarget/\ndist/\nbuild/\n\
+    "# Added by XForge\n.env\n.env.*\n*.pem\n*.key\nnode_modules/\ntarget/\ndist/\nbuild/\n\
 .venv/\nvenv/\n__pycache__/\n";
 
 /// The repository to use for the folder the user chose, or `None` when it has to be
@@ -112,7 +112,7 @@ const IGNORE: &str =
 pub fn usable(dir: &Path) -> Result<Option<PathBuf>> {
     if locate::off_limits(dir) {
         bail!(
-            "PlanForge does not work in your home folder, Documents, Desktop, Downloads, a drive or a \
+            "XForge does not work in your home folder, Documents, Desktop, Downloads, a drive or a \
              system folder. Make a folder for the project and choose that."
         );
     }
@@ -136,7 +136,7 @@ const MAX_FILES: usize = 5_000;
 const MAX_BYTES: u64 = 500_000_000;
 
 /// Makes a folder ready, so each run can work on its own copy, and returns the root to
-/// use. A folder without git stays that way: its history is kept in PlanForge's data.
+/// use. A folder without git stays that way: its history is kept in XForge's data.
 /// Nothing outside the chosen folder is read, and a failure leaves no trace.
 pub fn prepare(dir: &Path) -> Result<PathBuf> {
     if let Some(found) = usable(dir)? {
@@ -196,7 +196,7 @@ fn check_size(dir: &Path) -> Result<()> {
 /// Commits need a name. Set one for this repository only, when the user has none.
 fn set_identity(dir: &Path) -> Result<()> {
     for (key, value) in [
-        ("user.name", "PlanForge"),
+        ("user.name", "XForge"),
         ("user.email", "planforge@localhost"),
     ] {
         if git(dir, &["config", key]).is_err() {
@@ -257,7 +257,7 @@ pub enum Applied {
 /// branch. With no `keep`, a clash changes nothing and names the files.
 pub fn apply(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Applied> {
     if !branch.starts_with("planforge/") {
-        bail!("only a PlanForge run can be applied");
+        bail!("only an XForge run can be applied");
     }
     snapshot(repo)?;
     set_identity(repo)?;
@@ -440,7 +440,7 @@ pub fn current_branch(repo: &Path) -> Result<Option<String>> {
     Ok((!name.is_empty()).then_some(name))
 }
 
-/// Removes a worktree of PlanForge's, and its branch when one is named.
+/// Removes a worktree of XForge's, and its branch when one is named.
 pub fn remove_worktree(repo: &Path, path: &Path, branch: Option<&str>) -> Result<()> {
     git(
         repo,

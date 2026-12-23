@@ -8,7 +8,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 /// Folders that must never become a project: a whole drive, the home folder, the
-/// folders Windows keeps personal files in, and system folders. PlanForge commits and
+/// folders Windows keeps personal files in, and system folders. XForge commits and
 /// copies everything in a project, so one of these would sweep up unrelated files.
 pub fn off_limits(dir: &Path) -> bool {
     let var = |name: &str| env::var_os(name).map(PathBuf::from);
