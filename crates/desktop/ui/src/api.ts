@@ -84,6 +84,8 @@ export type Result = {
   lessons: string[];
   /** What running the built app showed. Missing for a small change. */
   tried?: { passed: boolean; ran: boolean; report: string } | null;
+  /** It did not pass its test, so it is added only when the user says so. */
+  held?: boolean;
   diff: string;
   canPublish: boolean;
   usage: { claude: Usage; opencode: Usage; codex: Usage };

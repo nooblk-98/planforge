@@ -23,3 +23,16 @@ export type Session = {
   /** The branch went to origin without a pull request. */
   pushed?: boolean;
 };
+
+/** Runs that wait for the user, because what they built did not pass its test. */
+const held = new Set<string>();
+
+/**
+ * Marks a finished run that must not be added by itself: its test failed or could not run.
+ * A small change is not tested, so on top of a held run it is held too.
+ */
+export function withHeld(result: Result, pending?: string): Result {
+  const wait = result.tried ? !result.tried.passed : !!pending && held.has(pending);
+  if (wait) held.add(result.branch);
+  return { ...result, held: wait };
+}

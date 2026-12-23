@@ -30,6 +30,23 @@ pub fn resume() {
     STOPPED.store(false, Ordering::SeqCst);
 }
 
+/// One action that Stop can end. Stop is forgotten when it starts and again when it is
+/// dropped, so the git and CLI calls between two actions work.
+pub struct Action(());
+
+impl Action {
+    pub fn start() -> Self {
+        resume();
+        Self(())
+    }
+}
+
+impl Drop for Action {
+    fn drop(&mut self) {
+        resume();
+    }
+}
+
 /// Prompts go through stdin, never argv: Windows limits a command line to 32k
 /// characters and Rust refuses to pass newlines to `.cmd` files.
 pub fn run(cmd: Command, stdin: &str, timeout: Duration) -> Result<Output> {

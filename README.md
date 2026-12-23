@@ -26,9 +26,9 @@ Or, with Rust installed, build it from this folder:
 
 Add any folder with code. It does not need git: for a folder without it, PlanForge keeps the history it needs in its
 own data folder. Describe a change, approve the plan and watch every file read, command and edit as it happens. Each
-run works on a copy and, when it finishes, is added to the branch you have checked out; Undo takes it back out. The
-branch is shown under the message box, where you can switch it. The panel on the right shows the stages, file changes,
-usage, and the Undo, Commit, Push and pull request buttons.
+run works on a copy and, when it finishes, is added to the branch you have checked out; Undo takes it back out. If its
+test fails or cannot run, it waits for you to add it. The branch is shown under the message box, where you can switch
+it. The panel on the right shows the stages, file changes, usage, and the Undo, Commit, Push and pull request buttons.
 
 The planner decides how much a message needs. It answers a question itself, makes a small edit without a separate
 review, offers a button when you ask to merge or commit, and hands anything larger to the coding and review stages.

@@ -147,8 +147,8 @@ async fn with_run<T: Send + 'static>(
         let mut run = run
             .try_lock()
             .map_err(|_| anyhow!("Another step is still running."))?;
-        // Stop applies to one action, not to the next.
-        process::resume();
+        // Stop applies to this action, not to the next or to what the window reads after it.
+        let _action = process::Action::start();
         work(&mut run)
     })
     .await
@@ -563,10 +563,13 @@ fn data_folder() -> PathBuf {
     memory::data_dir()
 }
 
-/// The Stop button. The running action ends with an error.
+/// The Stop button. The running action ends with an error; with none running there is
+/// nothing to stop.
 #[tauri::command]
-fn stop() {
-    process::stop();
+fn stop(app: State<'_, App>) {
+    if app.0.try_lock().is_err() {
+        process::stop();
+    }
 }
 
 /// Only forgets the project. Its files and memory stay.
