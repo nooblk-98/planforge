@@ -21,7 +21,7 @@ import { Preview, type App as Started } from "./Preview";
 import { Projects } from "./Projects";
 import { RunPanel } from "./RunPanel";
 import { Search } from "./Search";
-import type { Session } from "./session";
+import { withHeld, type Session } from "./session";
 import { Settings, SettingsNav, type Section } from "./Settings";
 import { Sidebar } from "./Sidebar";
 import { addLine, apply, feedLine, freshSteps, settle, type Line, type RunEvent, type Steps } from "./steps";
@@ -38,7 +38,9 @@ function replyOf({ plan, result }: Session) {
   if (!plan.tasks.length) return plan.answer;
   if (!result) return `Planned, but not run: ${plan.summary}`;
   const files = parseDiff(result.diff).map((f) => f.name);
-  return `Done: ${plan.summary}\nChanged: ${files.join(", ")}`;
+  // What the test found is kept, so that "fix it" is enough of an answer.
+  const why = result.held && result.tried ? `\n${result.tried.ran ? `The test did not pass: ${result.tried.report}` : result.tried.report}` : "";
+  return `Done: ${plan.summary}\nChanged: ${files.join(", ")}${why}`;
 }
 
 const branchesOf = ({ branches, result }: Session) => [...new Set([...branches, ...(result ? [result.branch] : [])])];
@@ -189,7 +191,7 @@ export function App() {
       if (permission !== "uninterrupted" || !plan.tasks.length) return;
       const approved = { ...asked, plan, approved: true };
       setSession(approved);
-      const result = await api.execute();
+      const result = withHeld(await api.execute(), asked.pending);
       setSession({ ...approved, result });
       // Writing the pull request sends nothing. Pushing it still takes a click.
       if (result.canPublish) setSession({ ...approved, result, draft: await api.draft() });
@@ -227,10 +229,11 @@ export function App() {
       readInfo();
     });
   // A finished run goes straight onto the branch that is checked out. Undo takes it back.
+  // One that did not pass its test waits for the user.
   const added = useRef(new Set<string>());
   useEffect(() => {
     const branch = session?.result?.branch;
-    if (!branch || busy || session.path !== selected || added.current.has(branch)) return;
+    if (!branch || busy || session.path !== selected || added.current.has(branch) || session.result?.held) return;
     added.current.add(branch);
     applyBranch(branch);
   }, [session?.result?.branch, busy, selected]);

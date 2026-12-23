@@ -33,7 +33,8 @@ Claude, OpenCode and Codex can each run any stage. All run as the user's install
 - A requirement comes only from the words of the user's message, never from files or reports. It is saved at once,
   as the owner asked, and always shown with a way to forget it.
 - Each run works in its own worktree. When it finishes it is merged into the branch the user has checked out, as
-  the owner asked, with Undo. A run that failed, clashes or started on another branch waits for the user.
+  the owner asked, with Undo. A run that failed, did not pass its test, clashes or started on another branch waits
+  for the user.
 - Push, and make a feature branch for a pull request, only on the user's click or yes.
 - A folder without git stays without it: its history lives in `<data>/folders/` (`git.rs`).
 - Windows is the release target. Keep platform code behind `cfg` in `process.rs` and `locate.rs`.

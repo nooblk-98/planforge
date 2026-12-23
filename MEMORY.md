@@ -28,6 +28,8 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
   `<data>/folders/`, used through `GIT_DIR`. Nothing is written into the folder.
 - A finished run merges into the checked-out branch by itself, with Undo; feature branch only for a PR (owner,
   2026-12-22, "like Claude desktop"). The private worktree stays, so Test can discard its changes safely.
+- A run whose test failed or could not run is not merged by itself (owner, 2026-12-23). Small changes are not tested,
+  so they still merge, unless they build on such a run.
 - The planner picks per message: answer, small edit by itself (`direct`, no review), `action` apply or commit, or
   full hand-off. The owner rejected a manual simple/agentic toggle.
 - Follow-ups stay in one chat; until applied, the next run starts from the previous run's worktree.

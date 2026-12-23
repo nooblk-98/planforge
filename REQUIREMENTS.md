@@ -22,6 +22,8 @@ Go too). It starts folded.
 ## Working in a project
 - Work lands on the branch that is checked out, like the Claude desktop app. A new branch is made only for a pull
   request. The branch is shown under the composer and can be switched there.
+- Work that failed its test, or could not be tested, is not added by itself; the user can add it anyway.
+- Stop ends the run and nothing else: the chats, branch switcher and usage keep working.
 - Any folder, with or without git. Never set git up in the home folder, Documents or a system folder.
 - Follow-ups stay in the same chat, in the order things happened; only New starts another, and the sidebar lists
   chats. Long messages fold behind an expand button.

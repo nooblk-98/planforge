@@ -351,6 +351,11 @@ fn main() -> Result<()> {
                     );
                     return Ok(());
                 }
+                let untested = done.tried.as_ref().is_some_and(|tried| !tried.passed);
+                if untested && !confirm("It did not pass a test. Add it to your folder anyway?")? {
+                    println!("Not added. The work is on branch {}.", done.branch);
+                    return Ok(());
+                }
                 let mut applied = git::apply(&pipeline.repo, &done.branch, None)?;
                 if let git::Applied::Clash(files) = &applied {
                     println!("These differ in your folder: {}", files.join(", "));

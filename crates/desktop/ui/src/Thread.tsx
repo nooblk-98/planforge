@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, CLI_NAMES, type Approval, type PastRun, type Plan, type Stage, type Turn } from "./api";
-import type { Session } from "./session";
+import { withHeld, type Session } from "./session";
 import { STAGES, TITLES, type Line, type Steps } from "./steps";
 import { Button, cn, CopyButton, Dot, Fold, Input, Spinner } from "./ui";
 import { clock, folderName } from "./util";
@@ -350,7 +350,7 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
                 onClick={() => {
                   onSession({ ...session, approved: true });
                   void onAct(async () => {
-                    const done = await api.execute();
+                    const done = withHeld(await api.execute(), session.pending);
                     onSession({ ...session, approved: true, result: done });
                   });
                 }}
@@ -413,9 +413,13 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
             <Check className={cn("size-4", applied.includes(result.branch) && "text-success")} />
             {applied.includes(result.branch)
               ? `Added to ${current ?? "your folder"}.`
-              : "Done, but not added to your folder yet."}
+              : result.held
+                ? result.tried
+                  ? `Not added to ${current ?? "your folder"}, because ${result.tried.ran ? "the test did not pass. Send a message to have it fixed, or" : "the test could not run. You can"}`
+                  : `Not added to ${current ?? "your folder"}, because the work before it did not pass a test. You can`
+                : "Done, but not added to your folder yet."}
             <button type="button" className="text-foreground underline underline-offset-2" onClick={onShowPanel}>
-              {applied.includes(result.branch) ? "Run, undo or publish it" : "Add it"} in the right panel
+              {applied.includes(result.branch) ? "Run, undo or publish it" : result.held ? "add it anyway" : "Add it"} in the right panel
             </button>
           </p>
           {result.lessons.map((lesson) => (
