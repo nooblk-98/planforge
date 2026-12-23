@@ -32,6 +32,7 @@ Claude, OpenCode and Codex can each run any stage. All run as the user's install
 - Save a lesson only after the user approves it.
 - A requirement comes only from the words of the user's message, never from files or reports. It is saved at once,
   as the owner asked, and always shown with a way to forget it.
+- Chats work side by side. Change a project's folder, branches or memory only while holding `Memory::turn`.
 - Each run works in its own worktree. When it finishes it is merged into the branch the user has checked out, as
   the owner asked, with Undo. A run that failed, did not pass its test, clashes or started on another branch waits
   for the user.

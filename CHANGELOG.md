@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.0
+- Chats work side by side, in one project or in several. Each has its own progress, Stop button, approvals and waiting
+  messages, and you can start a new one while others work. More chats at once also use your plans' limits faster.
+- Runs of the same project are added to your folder one after the other. If two changed the same lines, the second one
+  asks whose version to keep, in its own chat.
+- The sidebar marks every chat that works, needs you, or finished while you were looking at another one.
+- Fixed: when a run clashed with your folder, the folder could be left in the middle of a merge. A merge you are doing
+  yourself is never touched.
+
 ## 0.17.1
 - Fixed: a project in the sidebar could be opened but not folded again. Clicking it now does both, several can be open
   at once, and XForge remembers which. To start a chat in a project, use its New chat button.

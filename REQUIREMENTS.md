@@ -34,7 +34,7 @@ Go too). It starts folded.
 - A message sent while a run is going waits and is sent when the run ends. After a failure, a stop or an open decision
   it waits for the user.
 - A run that ended early can go on from its last finished task, also after a restart and with another agent.
-- Other chats can be read while a run works. Closing the window during a run asks first.
+- Chats work side by side, each with its own Stop and approvals. Closing the window during a run asks first.
 - A waiting task can be sent back with what should be different, and changed lines can be commented on.
 - Every read, edit and command shows while it happens, and so do file changes with their diffs.
 - Attach or paste files and pictures, `@` names a file, drag and drop, open the folder.

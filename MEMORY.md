@@ -39,8 +39,13 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
   desktop finds what a follow-up builds on, what Undo needs and what Continue can do from there. Finished tasks are
   counted by commits, so a record cut off by a crash still works. A record that says "running" while no run works is
   shown as cut off.
-- One run at a time over all projects. Side by side needs a stop flag per run (`process::STOPPED` is global) and an
-  events channel per run.
+- Chats work side by side (0.18.0). Stop is a token per action, held by its thread (`process::Action`), so an action must
+  stay on one thread. Events, answers and Stop go by chat id (`WORKING` in the desktop's `main.rs`); in the window each
+  open chat is a `Work` (`session.ts`), looked after by a `Keeper`. What runs of a project share (its folder, branches
+  and memory) is changed only while holding `Memory::turn`. There is no limit on how many work at once.
+- Every git call sets `GIT_OPTIONAL_LOCKS=0` and tries again while `index.lock` is held: a `git status` for the window
+  once made `merge --abort` fail and left the folder in the middle of a merge.
+- Agents of two runs can want the same port, so the test prompt tells them to use one of their own.
 - Each agent runs in a Windows job object (`process::Group`) that ends with it or with the app.
 - OpenCode trusts the `PWD` variable over its working directory, so XForge removes it for every program it starts.
 - Pictures are copied to a folder of their own, so an agent that may read them cannot read what lies beside them.
@@ -101,6 +106,6 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
   prepares each new worktree.
 - CI builds and tests on Windows, but the end-to-end tests with fake CLIs are Unix-only.
 - Tried on Windows with real agents (2026-12-23): Claude plans from a pasted picture and reviews, OpenCode codes and
-  tests, a real Codex usage limit, Continue with another agent and after a crash, a comment on a line.
+  tests, a real Codex usage limit, Continue with another agent and after a crash, a comment on a line, two chats at once in one project.
 - Not yet done: a full Codex run, a pull request on GitHub made from the app, a stage skill loaded in a real run, SSH
   remotes, sandboxing.

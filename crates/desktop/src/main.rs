@@ -5,7 +5,7 @@ mod chats;
 mod go_usage;
 mod update;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use planforge_core::{
     account::{self, Model, Status},
     clis::Clis,
@@ -24,9 +24,10 @@ use planforge_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType};
 
@@ -58,24 +59,64 @@ struct Run {
     from: Option<PathBuf>,
 }
 
-/// One agent action at a time: a command holds this lock for as long as it works.
-#[derive(Default)]
-struct App(Arc<Mutex<Option<Run>>>);
+/// The plans that wait for a yes, by chat.
+static PLANNED: Mutex<BTreeMap<String, Run>> = Mutex::new(BTreeMap::new());
 
-/// The branch of the run at work. Its record says "running", and so does the record of a
-/// run that was cut off when the app closed.
-static WORKING: Mutex<Option<String>> = Mutex::new(None);
+/// A chat at work. Chats work side by side, each on one thing at a time.
+struct Work {
+    path: PathBuf,
+    stop: process::Stop,
+    /// The run it carries out, from when that starts. Its record says "running", and so
+    /// does the record of a run that was cut off when the app closed.
+    branch: Option<String>,
+    /// Where a task waiting for approval hears the user's answer.
+    answer: Option<mpsc::Sender<Reply>>,
+}
 
-fn set_working(branch: Option<String>) {
-    *WORKING.lock().unwrap_or_else(PoisonError::into_inner) = branch;
+static WORKING: Mutex<BTreeMap<String, Work>> = Mutex::new(BTreeMap::new());
+
+fn lock<T>(shared: &'static Mutex<T>) -> MutexGuard<'static, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The chat is at work until this is dropped.
+struct Seat(String);
+
+impl Seat {
+    fn take(chat: &str, path: &Path, stop: &process::Stop) -> Result<Self> {
+        let mut working = lock(&WORKING);
+        if working.contains_key(chat) {
+            bail!("This chat is still working.");
+        }
+        let work = Work {
+            path: path.to_owned(),
+            stop: stop.clone(),
+            branch: None,
+            answer: None,
+        };
+        working.insert(chat.to_owned(), work);
+        Ok(Self(chat.to_owned()))
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        lock(&WORKING).remove(&self.0);
+    }
+}
+
+fn is_working(branch: &str) -> bool {
+    lock(&WORKING)
+        .values()
+        .any(|work| work.branch.as_deref() == Some(branch))
 }
 
 const CUT_OFF: &str = "XForge was closed before this run ended.";
 
 /// A run's record as it stands, also when nothing was there to finish it.
 fn settled(mut record: Value) -> Value {
-    let working = WORKING.lock().unwrap_or_else(PoisonError::into_inner);
-    if record["outcome"] == "running" && record["branch"].as_str() != working.as_deref() {
+    let branch = record["branch"].as_str().unwrap_or_default();
+    if record["outcome"] == "running" && !is_working(branch) {
         record["outcome"] = json!("failed");
         record["error"] = json!(CUT_OFF);
     }
@@ -164,19 +205,15 @@ struct StepAnswer {
     change: Option<String>,
 }
 
-/// Where a run waiting for approval hears the user's answer.
-#[derive(Default, Clone)]
-struct Answer(Arc<Mutex<Option<mpsc::Sender<Reply>>>>);
-
 /// Shows one task's changes and waits for a yes or no. Stop counts as no.
-fn ask_user(handle: &AppHandle, answer: &Answer, approval: Approval) -> Reply {
+fn ask_user(handle: &AppHandle, chat: &str, approval: Approval) -> Reply {
     let (sender, receiver) = mpsc::channel();
-    if let Ok(mut waiting) = answer.0.lock() {
-        *waiting = Some(sender);
+    if let Some(work) = lock(&WORKING).get_mut(chat) {
+        work.answer = Some(sender);
     }
     let _ = handle.emit(
         "approval",
-        json!({ "task": approval.number, "title": approval.task.title, "diff": approval.diff }),
+        json!({ "chat": chat, "task": approval.number, "title": approval.task.title, "diff": approval.diff }),
     );
     while !process::stopped() {
         match receiver.recv_timeout(Duration::from_millis(200)) {
@@ -189,12 +226,12 @@ fn ask_user(handle: &AppHandle, answer: &Answer, approval: Approval) -> Reply {
 }
 
 /// Asks about each task, when the user chose to be asked.
-fn approver(handle: &AppHandle, answer: &Answer) -> Result<impl Fn(Approval) -> Reply> {
+fn approver(handle: &AppHandle, chat: &str) -> Result<impl Fn(Approval) -> Reply> {
     let manual = Settings::load(&memory::data_dir())?.permission == Permission::Manual;
-    let (handle, answer) = (handle.clone(), answer.clone());
+    let (handle, chat) = (handle.clone(), chat.to_owned());
     Ok(move |approval: Approval| {
         if manual {
-            ask_user(&handle, &answer, approval)
+            ask_user(&handle, &chat, approval)
         } else {
             Reply::Yes
         }
@@ -202,13 +239,16 @@ fn approver(handle: &AppHandle, answer: &Answer) -> Result<impl Fn(Approval) -> 
 }
 
 #[tauri::command]
-fn answer_step(answer: State<'_, Answer>, reply: StepAnswer) {
+fn answer_step(chat: String, reply: StepAnswer) {
     let reply = match reply.change {
         Some(wanted) => Reply::Change(wanted),
         None if reply.approve => Reply::Yes,
         None => Reply::No,
     };
-    if let Some(sender) = answer.0.lock().ok().and_then(|mut w| w.take()) {
+    let sender = lock(&WORKING)
+        .get_mut(&chat)
+        .and_then(|work| work.answer.take());
+    if let Some(sender) = sender {
         let _ = sender.send(reply);
     }
 }
@@ -239,19 +279,35 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| format!("{e:#}"))
 }
 
-/// Like `blocking`, with the current run. Refuses while another action is working.
-async fn with_run<T: Send + 'static>(
-    app: &App,
-    work: impl FnOnce(&mut Option<Run>) -> Result<T> + Send + 'static,
+/// Like `blocking`, as the work of one chat, which Stop can end. Refuses while that chat
+/// is at work already.
+async fn in_chat<T: Send + 'static>(
+    chat: String,
+    path: PathBuf,
+    work: impl FnOnce(&str) -> Result<T> + Send + 'static,
 ) -> Result<T, String> {
-    let run = app.0.clone();
     blocking(move || {
-        let mut run = run
-            .try_lock()
-            .map_err(|_| anyhow!("Another step is still running."))?;
-        // Stop applies to this action, not to the next or to what the window reads after it.
-        let _action = process::Action::start();
-        work(&mut run)
+        let stop = process::Stop::default();
+        let _seat = Seat::take(&chat, &path, &stop)?;
+        let _action = process::Action::start(stop);
+        work(&chat)
+    })
+    .await
+}
+
+fn memory_of(path: &Path) -> Result<Memory> {
+    Memory::open(&memory::data_dir(), &git::root(path)?)
+}
+
+/// Like `blocking`, for what changes a project's folder or branches. Waits for its turn, as
+/// another chat may be doing the same.
+async fn in_folder<T: Send + 'static>(
+    path: PathBuf,
+    work: impl FnOnce(&Path) -> Result<T> + Send + 'static,
+) -> Result<T, String> {
+    blocking(move || {
+        let _turn = memory_of(&path)?.turn()?;
+        work(&path)
     })
     .await
 }
@@ -259,6 +315,7 @@ async fn with_run<T: Send + 'static>(
 /// Builds the engine for one action and keeps count of what it spent.
 fn with_pipeline<T>(
     handle: &AppHandle,
+    chat: &str,
     project: &Project,
     from: Option<&Path>,
     usage: &mut Totals,
@@ -273,9 +330,11 @@ fn with_pipeline<T>(
     let command = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_owned());
     let on_event = |event: Event| {
         if let Event::Started { branch } = &event {
-            set_working(Some(branch.clone()));
+            if let Some(work) = lock(&WORKING).get_mut(chat) {
+                work.branch = Some(branch.clone());
+            }
         }
-        let _ = handle.emit("run-event", &event);
+        let _ = handle.emit("run-event", json!({ "chat": chat, "event": event }));
     };
     let agents = Agents::load(&data)?;
     let pipeline = Pipeline {
@@ -291,7 +350,6 @@ fn with_pipeline<T>(
         usage: (*usage).into(),
     };
     let result = work(&pipeline);
-    set_working(None);
     *usage = pipeline.usage.get();
     result
 }
@@ -301,7 +359,7 @@ fn with_pipeline<T>(
 #[tauri::command]
 async fn plan(
     handle: AppHandle,
-    app: State<'_, App>,
+    chat: String,
     path: PathBuf,
     goal: String,
     test: String,
@@ -310,7 +368,7 @@ async fn plan(
     files: Vec<PathBuf>,
     branches: Vec<String>,
 ) -> Result<Value, String> {
-    with_run(&app, move |current| {
+    in_chat(chat, path.clone(), move |chat| {
         let project = Project {
             path,
             name: None,
@@ -319,9 +377,11 @@ async fn plan(
             setup,
         };
         remember(&project)?;
-        *current = None;
+        lock(&PLANNED).remove(chat);
         let repo = git::prepare(&project.path)?;
+        let turn = memory_of(&repo)?.turn()?;
         let from = waiting(&repo, &branches)?;
+        drop(turn);
         let mut usage = Totals::default();
         let (texts, images) = context::split(files);
         let mut context = context::build(&history, &texts)?;
@@ -331,20 +391,21 @@ async fn plan(
             );
         }
         let (branch, from) = from.unzip();
-        let plan = with_pipeline(&handle, &project, from.as_deref(), &mut usage, |p| {
+        let plan = with_pipeline(&handle, chat, &project, from.as_deref(), &mut usage, |p| {
             p.plan_with(&goal, &context, &images)
         })?;
         let mut view = json!(plan);
         view["pending"] = json!(branch);
         // An answer leaves nothing to run, unless it is a request to run the project.
         if !plan.tasks.is_empty() || plan.action == "test" {
-            *current = Some(Run {
+            let run = Run {
                 project,
                 goal,
                 plan,
                 usage,
                 from,
-            });
+            };
+            lock(&PLANNED).insert(chat.to_owned(), run);
         }
         Ok(view)
     })
@@ -353,20 +414,16 @@ async fn plan(
 
 /// The user approved the plan on screen, or chose not to be asked.
 #[tauri::command]
-async fn execute(
-    handle: AppHandle,
-    app: State<'_, App>,
-    answer: State<'_, Answer>,
-) -> Result<Value, String> {
-    let answer = answer.inner().clone();
-    with_run(&app, move |current| {
+async fn execute(handle: AppHandle, chat: String, path: PathBuf) -> Result<Value, String> {
+    in_chat(chat, path, move |chat| {
         // Once it starts, what is left of it is carried on with `resume_run`.
-        let mut run = current
-            .take()
+        let mut run = lock(&PLANNED)
+            .remove(chat)
             .context("Send the message again to plan it.")?;
-        let approve = approver(&handle, &answer)?;
+        let approve = approver(&handle, chat)?;
         let done = with_pipeline(
             &handle,
+            chat,
             &run.project,
             run.from.as_deref(),
             &mut run.usage,
@@ -388,16 +445,14 @@ fn saved_project(path: &Path) -> Result<Project> {
 #[tauri::command]
 async fn resume_run(
     handle: AppHandle,
-    app: State<'_, App>,
-    answer: State<'_, Answer>,
+    chat: String,
     path: PathBuf,
     branch: String,
 ) -> Result<Value, String> {
-    let answer = answer.inner().clone();
-    with_run(&app, move |_| {
-        let approve = approver(&handle, &answer)?;
+    in_chat(chat, path.clone(), move |chat| {
+        let approve = approver(&handle, chat)?;
         let project = saved_project(&path)?;
-        let done = with_pipeline(&handle, &project, None, &mut Totals::default(), |p| {
+        let done = with_pipeline(&handle, chat, &project, None, &mut Totals::default(), |p| {
             p.resume(&branch, &approve)
         })?;
         finish(&path, &done)
@@ -408,17 +463,22 @@ async fn resume_run(
 #[tauri::command]
 async fn draft(
     handle: AppHandle,
-    app: State<'_, App>,
+    chat: String,
     path: PathBuf,
     branch: String,
 ) -> Result<Draft, String> {
-    with_run(&app, move |_| {
+    in_chat(chat, path.clone(), move |chat| {
         let record = records::read(&run_record(&path, &branch)?.0)?;
         let mut usage = serde_json::from_value(record["usage"].clone()).unwrap_or_default();
         let goal = record["goal"].as_str().unwrap_or_default();
-        with_pipeline(&handle, &saved_project(&path)?, None, &mut usage, |p| {
-            p.draft(goal, &branch)
-        })
+        with_pipeline(
+            &handle,
+            chat,
+            &saved_project(&path)?,
+            None,
+            &mut usage,
+            |p| p.draft(goal, &branch),
+        )
     })
     .await
 }
@@ -430,9 +490,9 @@ fn checked_out(repo: &Path) -> Result<String> {
 
 /// The user pressed the button that says it pushes. Nothing here merges.
 #[tauri::command]
-async fn publish_run(app: State<'_, App>, path: PathBuf, draft: Draft) -> Result<Value, String> {
-    with_run(&app, move |_| {
-        let repo = git::root(&path)?;
+async fn publish_run(path: PathBuf, draft: Draft) -> Result<Value, String> {
+    in_folder(path, move |path| {
+        let repo = git::root(path)?;
         let (branch, published) = publish::publish(&repo, &checked_out(&repo)?, &draft)?;
         Ok(match published {
             Published::PullRequest(url) => json!({ "branch": branch, "url": url }),
@@ -447,20 +507,22 @@ async fn publish_run(app: State<'_, App>, path: PathBuf, draft: Draft) -> Result
 #[tauri::command]
 async fn apply_run(
     handle: AppHandle,
-    app: State<'_, App>,
     path: PathBuf,
     branch: String,
     keep: Option<String>,
 ) -> Result<Vec<String>, String> {
-    with_run(&app, move |_| {
+    in_folder(path, move |path| {
+        if is_working(&branch) {
+            bail!("This run is still working.");
+        }
         let keep = match keep.as_deref() {
             Some("mine") => Some(git::Keep::Mine),
             Some("runs") => Some(git::Keep::Runs),
             _ => None,
         };
-        let repo = git::root(&path)?;
+        let repo = git::root(path)?;
         // Applied to another branch, it would bring the first one's commits along.
-        let (file, id) = run_record(&path, &branch)?;
+        let (file, id) = run_record(path, &branch)?;
         // Runs from before records were kept have none.
         let mut record = records::read(&file).unwrap_or_default();
         if let Some(started) = record["base_branch"].as_str() {
@@ -495,10 +557,10 @@ async fn apply_run(
 
 /// The user pressed Undo: takes the run just applied back out of their branch.
 #[tauri::command]
-async fn undo_run(app: State<'_, App>, path: PathBuf, branch: String) -> Result<(), String> {
-    with_run(&app, move |_| {
-        let repo = git::root(&path)?;
-        let (file, id) = run_record(&path, &branch)?;
+async fn undo_run(path: PathBuf, branch: String) -> Result<(), String> {
+    in_folder(path, move |path| {
+        let repo = git::root(path)?;
+        let (file, id) = run_record(path, &branch)?;
         let mut record = records::read(&file)?;
         let undo: git::Undo = serde_json::from_value(record["undo"].take())
             .context("This run is not in your folder.")?;
@@ -513,29 +575,28 @@ async fn undo_run(app: State<'_, App>, path: PathBuf, branch: String) -> Result<
 
 /// The user picked another branch under the composer.
 #[tauri::command]
-async fn switch_branch(app: State<'_, App>, path: PathBuf, branch: String) -> Result<(), String> {
-    with_run(&app, move |_| git::switch(&git::root(&path)?, &branch)).await
+async fn switch_branch(path: PathBuf, branch: String) -> Result<(), String> {
+    in_folder(path, move |path| git::switch(&git::root(path)?, &branch)).await
 }
 
 /// The user pressed Commit: commits what has changed in their folder.
 #[tauri::command]
-async fn commit_folder(app: State<'_, App>, path: PathBuf, message: String) -> Result<(), String> {
-    with_run(&app, move |_| git::commit_all(&git::root(&path)?, &message)).await
+async fn commit_folder(path: PathBuf, message: String) -> Result<(), String> {
+    in_folder(path, move |path| {
+        git::commit_all(&git::root(path)?, &message)
+    })
+    .await
 }
 
 /// Saves a lesson the user approved.
 #[tauri::command]
 async fn forget_requirement(path: PathBuf, requirement: String) -> Result<(), String> {
-    blocking(move || {
-        Memory::open(&memory::data_dir(), &git::root(&path)?)?.forget_requirement(&requirement)
-    })
-    .await
+    blocking(move || memory_of(&path)?.forget_requirement(&requirement)).await
 }
 
 #[tauri::command]
 async fn remember_lesson(path: PathBuf, lesson: String) -> Result<(), String> {
-    blocking(move || Memory::open(&memory::data_dir(), &git::root(&path)?)?.add_lesson(&lesson))
-        .await
+    blocking(move || memory_of(&path)?.add_lesson(&lesson)).await
 }
 
 fn projects_file() -> PathBuf {
@@ -555,20 +616,31 @@ fn save_projects(projects: &[Project]) -> Result<()> {
     records::write(&projects_file(), &serde_json::to_string_pretty(projects)?)
 }
 
+/// Changes the list of projects, one change at a time.
+fn change_projects<T>(change: impl FnOnce(&mut Vec<Project>) -> Result<T>) -> Result<T> {
+    static LIST: Mutex<()> = Mutex::new(());
+    let _one = lock(&LIST);
+    let mut projects = load_projects()?;
+    let done = change(&mut projects)?;
+    save_projects(&projects)?;
+    Ok(done)
+}
+
 /// Adds the project, or updates its commands.
 fn remember(project: &Project) -> Result<()> {
-    let mut projects = load_projects()?;
-    match projects.iter_mut().find(|p| p.path == project.path) {
-        Some(saved) => {
-            let name = project.name.clone().or_else(|| saved.name.take());
-            let run = project.run.clone().or_else(|| saved.run.take());
-            *saved = project.clone();
-            saved.name = name;
-            saved.run = run;
+    change_projects(|projects| {
+        match projects.iter_mut().find(|p| p.path == project.path) {
+            Some(saved) => {
+                let name = project.name.clone().or_else(|| saved.name.take());
+                let run = project.run.clone().or_else(|| saved.run.take());
+                *saved = project.clone();
+                saved.name = name;
+                saved.run = run;
+            }
+            None => projects.push(project.clone()),
         }
-        None => projects.push(project.clone()),
-    }
-    save_projects(&projects)
+        Ok(())
+    })
 }
 
 /// Past runs of one project, newest first, as recorded by the engine.
@@ -654,7 +726,7 @@ async fn save_project(path: PathBuf, test: String, setup: String) -> Result<(), 
 #[tauri::command]
 async fn project_memory(path: PathBuf) -> Result<Value, String> {
     blocking(move || {
-        let memory = Memory::open(&memory::data_dir(), &git::root(&path)?)?;
+        let memory = memory_of(&path)?;
         Ok(json!({ "folder": memory.dir, "text": memory.as_prompt()? }))
     })
     .await
@@ -692,12 +764,14 @@ fn data_folder() -> PathBuf {
     memory::data_dir()
 }
 
-/// The Stop button. The running action ends with an error; with none running there is
-/// nothing to stop.
+/// The Stop button of one chat, or of all of them when the window closes. What it is doing
+/// ends with an error; a chat that is not at work has nothing to stop.
 #[tauri::command]
-fn stop(app: State<'_, App>) {
-    if app.0.try_lock().is_err() {
-        process::stop();
+fn stop(chat: Option<String>) {
+    for (id, work) in lock(&WORKING).iter() {
+        if chat.as_ref().is_none_or(|chat| chat == id) {
+            work.stop.press();
+        }
     }
 }
 
@@ -705,9 +779,13 @@ fn stop(app: State<'_, App>) {
 #[tauri::command]
 async fn remove_project(path: PathBuf) -> Result<(), String> {
     blocking(move || {
-        let mut projects = load_projects()?;
-        projects.retain(|p| p.path != path);
-        save_projects(&projects)
+        if lock(&WORKING).values().any(|work| work.path == path) {
+            bail!("A chat is still working in this project. Stop it first.");
+        }
+        change_projects(|projects| {
+            projects.retain(|p| p.path != path);
+            Ok(())
+        })
     })
     .await
 }
@@ -715,20 +793,21 @@ async fn remove_project(path: PathBuf) -> Result<(), String> {
 #[tauri::command]
 async fn rename_project(path: PathBuf, name: String) -> Result<(), String> {
     blocking(move || {
-        let mut projects = load_projects()?;
-        let project = projects
-            .iter_mut()
-            .find(|p| p.path == path)
-            .context("That project is not in the list.")?;
-        project.name = Some(name.trim().to_owned()).filter(|n| !n.is_empty());
-        save_projects(&projects)
+        change_projects(|projects| {
+            let project = projects
+                .iter_mut()
+                .find(|p| p.path == path)
+                .context("That project is not in the list.")?;
+            project.name = Some(name.trim().to_owned()).filter(|n| !n.is_empty());
+            Ok(())
+        })
     })
     .await
 }
 
 /// The record of the run on `branch`, and its worktree's name.
 fn run_record(path: &Path, branch: &str) -> Result<(PathBuf, String)> {
-    let memory = Memory::open(&memory::data_dir(), &git::root(path)?)?;
+    let memory = memory_of(path)?;
     records::file(&memory.dir, branch)
 }
 
@@ -828,8 +907,14 @@ fn forget_run(path: &Path, branch: &str) -> Result<()> {
 }
 
 #[tauri::command]
-async fn delete_run(app: State<'_, App>, path: PathBuf, branch: String) -> Result<(), String> {
-    with_run(&app, move |_| forget_run(&path, &branch)).await
+async fn delete_run(path: PathBuf, branch: String) -> Result<(), String> {
+    in_folder(path, move |path| {
+        if is_working(&branch) {
+            bail!("This run is still working. Stop it first.");
+        }
+        forget_run(path, &branch)
+    })
+    .await
 }
 
 /// Keeps a conversation, so its next message continues it even after closing the app.
@@ -844,10 +929,14 @@ async fn rename_chat(path: PathBuf, id: String, title: String) -> Result<(), Str
 }
 
 #[tauri::command]
-async fn delete_chat(app: State<'_, App>, path: PathBuf, id: String) -> Result<(), String> {
-    with_run(&app, move |_| {
-        for branch in chats::delete(&path, &id)? {
-            forget_run(&path, &branch)?;
+async fn delete_chat(path: PathBuf, id: String) -> Result<(), String> {
+    in_folder(path, move |path| {
+        if lock(&WORKING).contains_key(&id) {
+            bail!("This chat is still working. Stop it first.");
+        }
+        lock(&PLANNED).remove(&id);
+        for branch in chats::delete(path, &id)? {
+            forget_run(path, &branch)?;
         }
         Ok(())
     })
@@ -856,20 +945,21 @@ async fn delete_chat(app: State<'_, App>, path: PathBuf, id: String) -> Result<(
 
 /// The user typed the address of the repository to publish to.
 #[tauri::command]
-async fn add_remote(app: State<'_, App>, path: PathBuf, url: String) -> Result<(), String> {
-    with_run(&app, move |_| {
-        git::add_origin(&git::root(&path)?, url.trim())
+async fn add_remote(path: PathBuf, url: String) -> Result<(), String> {
+    in_folder(path, move |path| {
+        git::add_origin(&git::root(path)?, url.trim())
     })
     .await
 }
 
 /// Runs the project as it is, because the user asked in the chat.
 #[tauri::command]
-async fn test_project(handle: AppHandle, app: State<'_, App>) -> Result<Value, String> {
-    with_run(&app, move |current| {
-        let run = current.as_mut().context("Ask again first.")?;
+async fn test_project(handle: AppHandle, chat: String, path: PathBuf) -> Result<Value, String> {
+    in_chat(chat, path, move |chat| {
+        let mut run = lock(&PLANNED).remove(chat).context("Ask again first.")?;
         let tried = with_pipeline(
             &handle,
+            chat,
             &run.project,
             run.from.as_deref(),
             &mut run.usage,
@@ -882,9 +972,9 @@ async fn test_project(handle: AppHandle, app: State<'_, App>) -> Result<Value, S
 
 /// The user chose Push: the branch they are on goes to `origin`, with no pull request.
 #[tauri::command]
-async fn push_run(app: State<'_, App>, path: PathBuf) -> Result<(), String> {
-    with_run(&app, move |_| {
-        let repo = git::root(&path)?;
+async fn push_run(path: PathBuf) -> Result<(), String> {
+    in_folder(path, move |path| {
+        let repo = git::root(path)?;
         publish::push(&repo, &checked_out(&repo)?)
     })
     .await
@@ -979,14 +1069,17 @@ async fn run_app(
     branches: Vec<String>,
 ) -> Result<Value, String> {
     blocking(move || {
-        let mut projects = load_projects()?;
-        let project = projects
-            .iter_mut()
-            .find(|p| p.path == path)
-            .context("That project is not in the list.")?;
-        project.run = Some(command.trim().to_owned());
-        save_projects(&projects)?;
+        change_projects(|projects| {
+            let project = projects
+                .iter_mut()
+                .find(|p| p.path == path)
+                .context("That project is not in the list.")?;
+            project.run = Some(command.trim().to_owned());
+            Ok(())
+        })?;
+        let turn = memory_of(&path)?.turn()?;
         let copy = waiting(&git::root(&path)?, &branches)?.map(|(_, copy)| copy);
+        drop(turn);
         let dir = copy.clone().unwrap_or(path);
         let launch = run::detect(&dir, &command)?;
         let preview = handle.state::<Preview>();
@@ -1151,8 +1244,11 @@ async fn check_update() -> Result<Option<Update>, String> {
 
 /// Installs the newest release, then closes so the installer can replace the app.
 #[tauri::command]
-async fn update_now(handle: AppHandle, app: State<'_, App>) -> Result<(), String> {
-    with_run(&app, move |_| {
+async fn update_now(handle: AppHandle) -> Result<(), String> {
+    blocking(move || {
+        if !lock(&WORKING).is_empty() {
+            bail!("A chat is still working.");
+        }
         let found = update::check()?.context("XForge is already up to date.")?;
         update::install(&found)?;
         handle.exit(0);
@@ -1169,8 +1265,6 @@ fn app_version() -> &'static str {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(App::default())
-        .manage(Answer::default())
         .manage(Preview::default())
         .invoke_handler(tauri::generate_handler![
             plan,

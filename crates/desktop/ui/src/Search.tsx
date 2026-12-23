@@ -48,7 +48,7 @@ export function Search(props: Props) {
         more: chat.turns.map((t) => t.message).join("\n"),
         run: () => props.onChat(p.path, chat),
       })),
-      ...looseRuns(p).map((run) => ({
+      ...looseRuns(p, []).map((run) => ({
         key: `${p.path} ${run.branch}`,
         icon: <Dot tone={run.outcome === "passed" ? "success" : "error"} />,
         title: run.title || titleOf(run.goal),
