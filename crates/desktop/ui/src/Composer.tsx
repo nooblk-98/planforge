@@ -108,7 +108,7 @@ export function Composer(props: Props) {
   }, []);
 
   const pickFiles = async () => {
-    const chosen = await open({ multiple: true, title: "Attach text files" });
+    const chosen = await open({ multiple: true, title: "Attach text files or pictures" });
     if (chosen) attach([chosen].flat());
     box.current?.focus();
   };
@@ -241,6 +241,17 @@ export function Composer(props: Props) {
         )}
         <textarea
           ref={box}
+          onPaste={(e) => {
+            const pictures = [...e.clipboardData.files].filter((file) => file.type.startsWith("image/"));
+            if (!pictures.length) return;
+            e.preventDefault();
+            for (const picture of pictures)
+              void picture
+                .arrayBuffer()
+                .then((bytes) => api.keepPicture(bytes, picture.type))
+                .then((file) => attach([file]))
+                .catch((error) => onError(String(error)));
+          }}
           value={goal}
           rows={2}
           placeholder={
@@ -273,7 +284,7 @@ export function Composer(props: Props) {
           className="max-h-48 w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed outline-none [field-sizing:content] placeholder:text-muted-foreground"
         />
         <div className="flex items-center gap-0.5">
-          <Button variant="muted" size="icon" title="Attach files" onClick={() => void pickFiles()}>
+          <Button variant="muted" size="icon" title="Attach text files or pictures" onClick={() => void pickFiles()}>
             <Paperclip />
           </Button>
           <Button variant="muted" size="icon" title="Mention a file" onClick={startMention}>

@@ -159,8 +159,7 @@ impl Claude {
             activity.claude(line).into_iter().for_each(say)
         })?;
         add_usage(&out.stdout, usage);
-        parse_text(&out.stdout)
-            .with_context(|| format!("Claude failed. {}", process::tail(out.stderr.trim(), 2000)))
+        parse_text(&out.stdout).with_context(|| failed(&out.stderr))
     }
 
     /// Asks a question about `dir` and returns an answer that matches `schema`.
@@ -201,8 +200,15 @@ impl Claude {
             activity.claude(line).into_iter().for_each(say)
         })?;
         add_usage(&out.stdout, usage);
-        parse_answer(&out.stdout)
-            .with_context(|| format!("Claude failed. {}", process::tail(out.stderr.trim(), 2000)))
+        parse_answer(&out.stdout).with_context(|| failed(&out.stderr))
+    }
+}
+
+/// What goes before the reason Claude itself gives.
+fn failed(stderr: &str) -> String {
+    match process::tail(stderr.trim(), 2000) {
+        said if said.is_empty() => "Claude failed".into(),
+        said => format!("Claude failed. {said}"),
     }
 }
 

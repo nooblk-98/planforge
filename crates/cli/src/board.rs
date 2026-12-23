@@ -294,7 +294,7 @@ fn plain(event: &Event, tasks: usize) -> String {
         Event::Tried { passed: true, .. } => "[test] the app works".into(),
         Event::Tried {
             ran: false, report, ..
-        } => format!("[test] {report}"),
+        } => format!("[test] could not run: {report}"),
         Event::Tried { passed: false, .. } => "[test] the app did not pass".into(),
         Event::Replanning { round } => format!("[plan] planning the fix (round {round})"),
         Event::Replanned { .. } => String::new(),

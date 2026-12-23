@@ -252,17 +252,21 @@ impl Drop for Group {
     }
 }
 
+/// A shell leaves its own folder in this variable, and OpenCode trusts it over the folder it
+/// is started in. Passed on, an agent would work in the user's folder, not in its copy.
+const PWD: &str = "PWD";
+
 #[cfg(windows)]
 pub(crate) fn own_group(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.creation_flags(CREATE_NO_WINDOW).env_remove(PWD);
 }
 
 #[cfg(unix)]
 pub(crate) fn own_group(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
-    cmd.process_group(0);
+    cmd.process_group(0).env_remove(PWD);
 }
 
 /// Agents start shells and dev servers, so killing only the parent would leak them.

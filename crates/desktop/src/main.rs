@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType};
 
 const AGENT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
@@ -758,6 +758,34 @@ async fn open_run(path: PathBuf, branch: String) -> Result<Value, String> {
     .await
 }
 
+fn pasted() -> PathBuf {
+    std::env::temp_dir().join("xforge-pasted")
+}
+
+/// Keeps a picture pasted into the message box as a file, to attach it like any other.
+#[tauri::command]
+fn keep_picture(request: tauri::ipc::Request<'_>) -> Result<PathBuf, String> {
+    let kind = request.headers().get("kind").and_then(|v| v.to_str().ok());
+    let kind = match kind {
+        Some("image/png") => "png",
+        Some("image/jpeg") => "jpg",
+        Some("image/gif") => "gif",
+        Some("image/webp") => "webp",
+        _ => return Err("Only PNG, JPG, GIF and WebP pictures can be attached.".into()),
+    };
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("That picture could not be read.".into());
+    };
+    let save = || -> Result<PathBuf> {
+        fs::create_dir_all(pasted())?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_micros();
+        let file = pasted().join(format!("pasted-{now}.{kind}"));
+        fs::write(&file, bytes)?;
+        Ok(file)
+    };
+    save().map_err(|e| format!("{e:#}"))
+}
+
 /// Tells the user, who is in another window, that a run needs them or has ended.
 #[tauri::command]
 async fn notify(handle: AppHandle, title: String, body: String) -> Result<(), String> {
@@ -1171,6 +1199,7 @@ fn main() {
             open_run,
             resume_run,
             notify,
+            keep_picture,
             stop,
             remove_project,
             stages,
@@ -1210,6 +1239,7 @@ fn main() {
             // A server the user started must not outlive the window.
             if let tauri::RunEvent::Exit = event {
                 stop_app(handle.state::<Preview>());
+                let _ = fs::remove_dir_all(pasted());
             }
         });
 }

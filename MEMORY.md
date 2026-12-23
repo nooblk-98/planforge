@@ -27,18 +27,30 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - Any folder can be a project, without git (owner, 2026-12-22): plain folders get a git directory in
   `<data>/folders/`, used through `GIT_DIR`. Nothing is written into the folder.
 - A finished run merges into the checked-out branch by itself, with Undo; feature branch only for a PR (owner,
-  2026-12-22, "like Claude desktop"). The private worktree stays, so Test can discard its changes safely.
+  2026-12-22, "like Claude desktop"). The private worktree goes once the run is added;
+  Undo brings it back.
 - A run whose test failed or could not run is not merged by itself (owner, 2026-12-23). Small changes are not tested,
   so they still merge, unless they build on such a run.
 - The planner picks per message: answer, small edit by itself (`direct`, no review), `action` apply or commit, or
   full hand-off. The owner rejected a manual simple/agentic toggle.
 - Follow-ups stay in one chat; until applied, the next run starts from the previous run's worktree.
+- Release after each finished piece of work, once every check passes (owner, 2026-12-23).
+- A run lives in its record (`records.rs`), not in the app's memory: base and tip commit, undo, held and tasks. The
+  desktop finds what a follow-up builds on, what Undo needs and what Continue can do from there. Finished tasks are
+  counted by commits, so a record cut off by a crash still works. A record that says "running" while no run works is
+  shown as cut off.
+- One run at a time over all projects. Side by side needs a stop flag per run (`process::STOPPED` is global) and an
+  events channel per run.
+- Each agent runs in a Windows job object (`process::Group`) that ends with it or with the app.
+- OpenCode trusts the `PWD` variable over its working directory, so XForge removes it for every program it starts.
+- Pictures are copied to a folder of their own, so an agent that may read them cannot read what lies beside them.
 - The activity feed reads `stream-json` (Claude), `--json` (Codex) and `--format json` (OpenCode) in `activity.rs`.
 - Model lists come from the CLIs: Claude's `initialize` control request (spends nothing), `opencode models`,
   `codex debug models`. Sign-in comes from each CLI's own status command.
 
 - Codex 0.179.0 has no setting for an extra skills folder, so its prompt lists the stage's `SKILL.md` paths. Its
-  flags were checked against `--help`; no signed-in Codex run has been made.
+  flags were checked against `--help`; a signed-in run was only tried up to its
+  usage limit.
 
 - The planner answers a message that asks for no change (`Plan.answer`), so a greeting never starts the pipeline.
 - Any of the three CLIs can run any stage (owner, 2026-12-22). Claude edits files only when picked for work.
@@ -88,5 +100,7 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
 - Built: engine, CLI and the desktop app. The loop passes tests with fake CLIs. Run records hold usage and outcome; `--setup`
   prepares each new worktree.
 - CI builds and tests on Windows, but the end-to-end tests with fake CLIs are Unix-only.
-- The stage view and skills have not been tried on Windows, and no model has loaded a stage skill in a real run.
-- Not yet done: a run with real signed-in Claude and OpenCode, including on Windows, SSH remotes, sandboxing.
+- Tried on Windows with real agents (2026-12-23): Claude plans from a pasted picture and reviews, OpenCode codes and
+  tests, a real Codex usage limit, Continue with another agent and after a crash, a comment on a line.
+- Not yet done: a full Codex run, a pull request on GitHub made from the app, a stage skill loaded in a real run, SSH
+  remotes, sandboxing.

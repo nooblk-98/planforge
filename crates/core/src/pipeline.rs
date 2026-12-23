@@ -1074,7 +1074,7 @@ fn could_not_test(error: &anyhow::Error) -> Tried {
     Tried {
         passed: false,
         ran: false,
-        report: format!("The test could not run: {error:#}"),
+        report: format!("{error:#}"),
     }
 }
 
