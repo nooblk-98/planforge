@@ -19,20 +19,24 @@ import {
 import { Composer } from "./Composer";
 import { parseDiff } from "./diff";
 import { asMessage, DiffPanel, type Note } from "./DiffPanel";
+import { Keeper } from "./Keeper";
 import { Preview, type App as Started } from "./Preview";
 import { Projects } from "./Projects";
 import { Markdown } from "./Markdown";
 import { RunPanel } from "./RunPanel";
 import { Search } from "./Search";
-import { goesOn, isStop, standing, type Queued, type Session } from "./session";
+import { follows, nothingYet, queueOf, standing, takeEvent, type Queued, type Session, type Work } from "./session";
 import { Settings, SettingsNav, type Section } from "./Settings";
 import { SidePanel, type Side } from "./SidePanel";
 import { Sidebar } from "./Sidebar";
-import { addLine, apply, ask, feedLine, freshSteps, settle, type Line, type RunEvent, type Steps } from "./steps";
+import { ask, settle, type RunEvent } from "./steps";
 import { Live, Past, Publish } from "./Thread";
-import { Badge, Button, Dialog, Logo } from "./ui";
+import { Badge, Button, Dialog, Logo, type Tone } from "./ui";
 import { useUpdate } from "./update";
-import { chatTitle, notifies, projectName, titleOf, UNFINISHED, useNarrow, useTheme } from "./util";
+import { chatTitle, projectName, titleOf, UNFINISHED, useNarrow, useTheme } from "./util";
+
+/** A run that waits for the user to choose whose version of some files to keep. */
+type Clash = { path: string; branch: string; chat?: string; files: string[] };
 
 type Page = "thread" | "projects" | "settings";
 
@@ -73,16 +77,6 @@ const STARTERS = [
   "Add tests for the parts that have none",
 ];
 
-/** What Windows says when a chat stops working and the user is in another window. */
-const NEWS = {
-  approval: "A task is ready. It needs your approval.",
-  plan: "The plan is ready. It needs your approval.",
-  answer: "Answered.",
-  added: "Done, and added to your folder.",
-  waiting: "Done, but not added to your folder. Open it to decide.",
-  failed: "The run did not finish.",
-};
-
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [stages, setStages] = useState<Stage[]>([]);
@@ -90,22 +84,20 @@ export function App() {
   const [page, setPage] = useState<Page>("thread");
   const [section, setSection] = useState<Section>("general");
   const [past, setPast] = useState<PastRun | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
-  /** Another chat that the user looks at while the one in `session` is at work. */
-  const [peek, setPeek] = useState<Session | null>(null);
+  /** The open chats, by id. Each one works on its own. */
+  const [works, setWorks] = useState<Record<string, Work>>({});
+  /** The open chat that was looked at last. */
+  const [on, setOn] = useState<string | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [closing, setClosing] = useState<"asking" | "stopping" | null>(null);
-  const [steps, setSteps] = useState<Steps>(freshSteps);
-  const [feed, setFeed] = useState<Line[]>([]);
   const [applied, setApplied] = useState<string[]>([]);
   const [info, setInfo] = useState<ProjectInfo | null>(null);
-  /** What the run on screen has changed so far. */
-  const [changed, setChanged] = useState("");
   const [viewing, setViewing] = useState(0);
   const [started, setStarted] = useState<Started | null>(null);
-  /** Files that differ in the folder from what Apply would write. */
-  const [undoable, setUndoable] = useState<string | null>(null);
-  const [clash, setClash] = useState<{ path: string; branch: string; files: string[] } | null>(null);
+  /** The run added last in each project, which can be taken back out. */
+  const [undoable, setUndoable] = useState<Record<string, string>>({});
+  /** Files that differ in the folder from what adding a run would write. */
+  const [clashes, setClashes] = useState<Clash[]>([]);
   const [panel, setPanel] = useState(() => localStorage.getItem("panel") !== "hidden");
   // In a narrow window the panel lies over the chat, so it opens only when asked for.
   const narrow = useNarrow();
@@ -117,7 +109,8 @@ export function App() {
     showPanel(true);
   };
   useEffect(() => setDrawer(false), [narrow]);
-  const [busy, setBusy] = useState(false);
+  /** Something is being done to a folder that belongs to no open chat. */
+  const [acting, setActing] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState(false);
   const [side, setSide] = useState<Side>("run");
@@ -131,8 +124,23 @@ export function App() {
   const { statuses, refresh: refreshStatuses } = useStatuses();
   const updater = useUpdate();
   const [permission, setPermission] = useState<Permission>("auto");
-  const [approval, setApproval] = useState<Approval | null>(null);
-  const tasks = useRef(0);
+
+  const edit = useCallback(
+    (chat: string, change: (work: Work) => Work) =>
+      setWorks((all) => (all[chat] ? { ...all, [chat]: change(all[chat]) } : all)),
+    [],
+  );
+  /** Adds to a chat, whatever is on screen by now. */
+  const patch = (chat: string, more: Partial<Session>) =>
+    edit(chat, (work) => ({ ...work, session: { ...work.session, ...more } }));
+  /** Opens a chat, or starts its next message, with nothing done yet. */
+  const put = (session: Session) =>
+    setWorks((all) => ({ ...all, [session.chat]: { busy: false, ...nothingYet(), session } }));
+  const drop = (chat: string) => {
+    setWorks(({ [chat]: _, ...rest }) => rest);
+    setQueue((all) => all.filter((q) => q.chat !== chat));
+    if (on === chat) setComposing(true);
+  };
 
   const refresh = useCallback(async () => {
     const [nextProjects, nextStages] = await Promise.all([api.projects(), api.stages()]);
@@ -145,22 +153,12 @@ export function App() {
 
   useEffect(() => {
     refresh().catch((e) => setError(String(e)));
-    const stop = listen<RunEvent>("run-event", ({ payload }) => {
-      if (payload.type === "changes") return setChanged(payload.diff);
-      if (payload.type === "started") return setSession((current) => current && { ...current, branch: payload.branch });
-      if (payload.type === "replanned") tasks.current = payload.total;
-      setSteps((current) => apply(current, payload, tasks.current));
-      const line = feedLine(payload, tasks.current);
-      if (!line) return;
-      // A rejection belongs to whichever stage was busy: a failed check never reaches review.
-      setFeed((current) =>
-        addLine(current, payload.type === "rejected" ? { ...line, stage: current.at(-1)?.stage ?? line.stage } : line),
-      );
-    });
-    const stopApprovals = listen<Approval>("approval", ({ payload }) => {
-      setApproval(payload);
-      setSteps((current) => ask(current));
-    });
+    const stop = listen<{ chat: string; event: RunEvent }>("run-event", ({ payload: { chat, event } }) =>
+      edit(chat, (work) => takeEvent(work, event)),
+    );
+    const stopApprovals = listen<Approval & { chat: string }>("approval", ({ payload: { chat, ...approval } }) =>
+      edit(chat, (work) => ({ ...work, approval, steps: ask(work.steps) })),
+    );
     const stopLines = listen<string>("app-line", ({ payload }) =>
       setStarted((app) => app && { ...app, log: [...app.log, payload].slice(-300) }),
     );
@@ -175,8 +173,8 @@ export function App() {
   }, [refresh]);
 
   /** Starts the project and shows it beside the chat. */
-  const startApp = async (path: string, command: string, branches: string[]) => {
-    openSide("preview");
+  const startApp = async (path: string, command: string, branches: string[], show = true) => {
+    if (show) openSide("preview");
     setStarted({ path, command, ran: null, url: null, log: [], running: true, copy: false, error: "", reload: 0 });
     try {
       const { command: ran, copy } = await api.runApp(path, command, branches);
@@ -188,54 +186,65 @@ export function App() {
   const runCommandOf = (path: string) =>
     started?.path === path ? started.command : (projects.find((p) => p.path === path)?.run ?? "");
 
-  /** Runs one agent action. Only one at a time, and a failure marks the running stage. */
+  const [composing, setComposing] = useState(true);
+  // The chat on screen. "New" shows an empty one instead.
+  const at = on ? works[on] : undefined;
+  const live = !past && !composing && at?.session.path === selected ? at.session : null;
+  const approval = live ? at!.approval : null;
+  const running = !!live && at!.busy;
+  const busy = running || acting;
+  const shown = useRef<string | undefined>(undefined);
+  shown.current = live?.chat;
+  useEffect(() => {
+    if (live) edit(live.chat, (work) => ({ ...work, unseen: false }));
+  }, [live?.chat]);
+
+  /** Does something to a folder that belongs to no open chat. */
   const act = async (work: () => Promise<void>) => {
-    setBusy(true);
+    setActing(true);
     setError("");
     try {
       await work();
-      setSteps((current) => settle(current, true));
     } catch (e) {
-      setSteps((current) => settle(current, false));
-      if (!(e instanceof Told)) setError(String(e));
+      setError(String(e));
     } finally {
-      setBusy(false);
-      setApproval(null);
+      setActing(false);
       await refresh().catch(() => {});
     }
   };
 
-  /** Adds to a chat, wherever it is shown by now. */
-  const patch = (chat: string, more: Partial<Session>) => {
-    const add = (current: Session | null) => (current?.chat === chat ? { ...current, ...more } : current);
-    setSession(add);
-    setPeek(add);
-  };
-  /** The chat on screen becomes the one that works. */
-  const claim = (at: Session) => {
-    if (session?.chat === at.chat) return;
-    setSession(at);
-    setPeek(null);
-    setSteps(freshSteps());
-    setFeed([]);
-    setChanged("");
+  /** Works in one chat, beside any others. A failure marks its running stage and stays with it. */
+  const inChat = async (chat: string, work: () => Promise<void>) => {
+    edit(chat, (at) => ({ ...at, busy: true, problem: "" }));
+    let ok = false;
+    try {
+      await work();
+      ok = true;
+    } catch (e) {
+      if (!(e instanceof Told)) edit(chat, (at) => ({ ...at, problem: String(e) }));
+    } finally {
+      const unseen = shown.current !== chat;
+      edit(chat, (at) => ({ ...at, busy: false, approval: null, unseen, steps: settle(at.steps, ok) }));
+      await refresh().catch(() => {});
+    }
   };
 
-  /** Work of one chat. Why it failed is kept there. */
+  /** As they are now, for work that began a while ago. */
+  const openNow = useRef(works);
+  openNow.current = works;
+  /** Runs agents in one chat. Why they failed is kept there. */
   const actIn = (asked: Session, work: () => Promise<void>) =>
-    act(async () => {
+    inChat(asked.chat, async () => {
       try {
         await work();
       } catch (e) {
         // Whether something is left to go on with is in the run's record.
-        setSession((current) => {
-          if (current?.chat === asked.chat && current.branch)
-            void api.openRun(asked.path, current.branch).then(
-              ({ resumable }) => patch(asked.chat, { resumable }),
-              () => {},
-            );
-          return current;
-        });
+        const branch = openNow.current[asked.chat]?.session.branch;
+        if (branch)
+          void api.openRun(asked.path, branch).then(
+            ({ resumable }) => patch(asked.chat, { resumable }),
+            () => {},
+          );
         patch(asked.chat, { failed: String(e) });
         throw new Told();
       }
@@ -243,7 +252,7 @@ export function App() {
 
   const executePlan = async (planned: Session) => {
     patch(planned.chat, { approved: true, failed: undefined });
-    const result = await api.execute();
+    const result = await api.execute(planned.chat, planned.path);
     patch(planned.chat, { result });
     return result;
   };
@@ -251,18 +260,13 @@ export function App() {
   /** Carries on a run that ended early, from its last finished task. */
   const resume = (at: Session) => {
     const branch = at.branch;
-    if (!branch || busy) return;
-    claim(at);
-    tasks.current = at.plan?.tasks.length ?? 0;
-    setSteps(freshSteps());
-    setFeed([]);
-    setChanged("");
-    setNotes([]);
+    if (!branch) return;
     const going = { ...at, approved: true, failed: undefined, result: undefined, diff: undefined, resumable: false };
-    setSession(going);
+    put(going);
+    edit(at.chat, (work) => ({ ...work, tasks: at.plan?.tasks.length ?? 0 }));
     void actIn(going, async () => {
-      const result = await api.resumeRun(at.path, branch);
-      added.current.delete(branch);
+      const result = await api.resumeRun(at.chat, at.path, branch);
+      offered.current.delete(branch);
       patch(at.chat, { result });
     });
   };
@@ -274,37 +278,32 @@ export function App() {
     history: Turn[],
     chat: { chat: string; branches: string[]; last?: Session["last"] },
   ) => {
-    tasks.current = 0;
-    setSteps(freshSteps());
-    setFeed([]);
-    setChanged("");
-    setNotes([]);
-    setPeek(null);
     const asked: Session = { path: project.path, goal, history, files, ...chat };
-    setSession(asked);
+    const id = asked.chat;
+    put(asked);
     void actIn(asked, async () => {
-      const plan = await api.plan(project.path, goal, project.test, project.setup, history, files, chat.branches);
-      tasks.current = plan.tasks.length;
-      patch(asked.chat, { plan });
+      const plan = await api.plan(id, project.path, goal, project.test, project.setup, history, files, chat.branches);
+      edit(id, (work) => ({ ...work, tasks: plan.tasks.length }));
+      patch(id, { plan });
       // "Run it" needs no plan to approve, except when every step is to be asked about.
-      if (plan.action === "run" && permission !== "manual") 
-        await startApp(project.path, runCommandOf(project.path), chat.branches);
+      if (plan.action === "run" && permission !== "manual")
+        await startApp(project.path, runCommandOf(project.path), chat.branches, shown.current === id);
       if (plan.action === "test" && permission !== "manual") {
-        patch(asked.chat, { tried: await api.testProject() });
+        patch(id, { tried: await api.testProject(id, project.path) });
         return;
       }
       if (permission !== "uninterrupted" || !plan.tasks.length) return;
       const done = await executePlan(asked);
       // Writing the pull request sends nothing. Pushing it still takes a click.
       if (!done.canPublish || done.held) return;
-      await api.draft(project.path, done.branch).then(
-        (draft) => patch(asked.chat, { draft }),
-        (e) => setError(String(e)),
+      await api.draft(id, project.path, done.branch).then(
+        (draft) => patch(id, { draft }),
+        (e) => edit(id, (work) => ({ ...work, problem: String(e) })),
       );
     });
   };
 
-  /** Sends a message in a chat, or in a new one. */
+  /** Sends a message in a chat, or in a new one, and returns which chat that is. */
   const send = (to: Project, chat: Session | null, goal: string, files: string[]) => {
     const history = chat ? [...chat.history, ...(chat.goal ? [{ message: chat.goal, reply: replyOf(chat) }] : [])] : [];
     const same = {
@@ -313,6 +312,7 @@ export function App() {
       last: chat?.result ?? chat?.last,
     };
     startPlan(to, goal, files, history, same);
+    return same.chat;
   };
 
   useEffect(() => localStorage.setItem("sidebar", sidebar ? "shown" : "hidden"), [sidebar]);
@@ -344,44 +344,34 @@ export function App() {
     readInfo();
   };
 
-  const applyBranch = (path: string, branch: string, keep?: "mine" | "runs") =>
-    void act(async () => {
+  /** Adds a run to the folder, as the work of its chat when that is open. */
+  const applyBranch = (path: string, branch: string, chat?: string, keep?: "mine" | "runs") => {
+    const work = async () => {
       const files = await api.applyRun(path, branch, keep);
-      if (files.length) setClash({ path, branch, files });
-      else {
-        setApplied((current) => [...current, branch]);
-        setUndoable(branch);
-      }
-    });
-  const undo = (path: string, branch: string) =>
-    void act(async () => {
+      if (files.length) return setClashes((all) => [...all, { path, branch, chat, files }]);
+      setApplied((current) => [...current, branch]);
+      setUndoable((all) => ({ ...all, [path]: branch }));
+    };
+    void (chat ? inChat(chat, work) : act(work));
+  };
+  const undo = (path: string, branch: string, chat?: string) => {
+    const work = async () => {
       await api.undoRun(path, branch);
       setApplied((current) => current.filter((b) => b !== branch));
-      setUndoable(null);
-    });
-  // A finished run goes straight onto the branch that is checked out. Undo takes it back.
-  // One that did not pass its test waits for the user.
-  const added = useRef(new Set<string>());
-  useEffect(() => {
-    const branch = session?.result?.branch;
-    if (!branch || busy || added.current.has(branch) || session.result?.held) return;
-    added.current.add(branch);
-    applyBranch(session.path, branch);
-  }, [session?.result?.branch, busy]);
-
-  // The next message goes out once the run before it is over and in the folder.
-  const waiting = session ? queue.filter((q) => q.path === session.path && q.chat === session.chat) : [];
-  const follows = !busy && !!session && waiting.length > 0 && goesOn(session, applied);
-  const sendNext = () => {
-    const next = waiting[0];
-    const to = projects.find((p) => p.path === next?.path);
-    if (!next || !to || busy) return;
-    setQueue((all) => all.filter((q) => q.id !== next.id));
-    send(to, session, next.goal, next.files);
+      setUndoable(({ [path]: _, ...rest }) => rest);
+    };
+    void (chat ? inChat(chat, work) : act(work));
   };
-  useEffect(() => {
-    if (follows) sendNext();
-  }, [follows]);
+  /** The runs that were offered to the folder, which happens once. */
+  const offered = useRef(new Set<string>());
+
+  const sendNext = (work: Work) => {
+    const next = queueOf(queue, work)[0];
+    const to = projects.find((p) => p.path === next?.path);
+    if (!next || !to || work.busy) return;
+    setQueue((all) => all.filter((q) => q.id !== next.id));
+    send(to, work.session, next.goal, next.files);
+  };
 
   const commit = async (message: string) => {
     let done = false;
@@ -396,13 +386,12 @@ export function App() {
     if (selected) void api.openFolder(selected).catch((e) => setError(String(e)));
   };
 
-  const [composing, setComposing] = useState(true);
   const [starter, setStarter] = useState<{ text: string } | null>(null);
   /** Shows something else in the middle. What went wrong before stays behind. */
-  const go = (to: { path?: string; past?: PastRun | null; peek?: Session; composing: boolean }) => {
+  const go = (to: { path?: string; past?: PastRun | null; chat?: string; composing: boolean }) => {
     if (to.path) setSelected(to.path);
     setPast(to.past ?? null);
-    setPeek(to.peek ?? null);
+    if (to.chat) setOn(to.chat);
     setNotes([]);
     setComposing(to.composing);
     setPage("thread");
@@ -414,14 +403,14 @@ export function App() {
   };
   const newChat = (path?: string) => go({ path, composing: true });
   const openProject = (path: string) =>
-    path === selected ? setPage("thread") : go({ path, composing: session?.path !== path });
-  const openRun = (path: string, run: PastRun | null) => go({ path, past: run, composing: false });
+    path === selected ? setPage("thread") : go({ path, composing: at?.session.path !== path });
+  const openRun = (path: string, run: PastRun) => go({ path, past: run, composing: false });
+  const openWork = (path: string, chat: string) => go({ path, chat, composing: false });
   const openChat = (path: string, chat: Chat) => {
-    if (session?.chat === chat.id && session.path === path) return go({ path, composing: false });
+    openWork(path, chat.id);
+    if (works[chat.id]) return;
     const opened = chatSession(path, chat);
-    // The chat at work keeps its place, so this one can only be read until that ends.
-    go({ path, composing: false, peek: busy ? opened : undefined });
-    if (!busy) claim(opened);
+    put(opened);
     restore(opened);
   };
   /** Puts the last run of a saved chat back as it was, with what can still be done with it. */
@@ -433,9 +422,9 @@ export function App() {
       (run) => {
         const passed = run.outcome === "passed" && (run.added || run.kept);
         if (run.added) setApplied((all) => (all.includes(branch) ? all : [...all, branch]));
-        if (run.undoable) setUndoable(branch);
+        if (run.undoable) setUndoable((all) => ({ ...all, [opened.path]: branch }));
         // It was offered to the folder when it ended. Opening it does not do that again.
-        if (passed) added.current.add(branch);
+        if (passed) offered.current.add(branch);
         const ended = passed || run.outcome === "failed";
         const next: Session =
           ended && run.goal === turn.message
@@ -451,24 +440,21 @@ export function App() {
                   : { failed: run.error ?? "It ended early.", diff: run.diff, resumable: run.resumable }),
               }
             : { ...opened, last: passed ? run.result : undefined };
-        const put = (current: Session | null) => (current === opened ? next : current);
-        setSession(put);
-        setPeek(put);
+        edit(opened.chat, (work) => (work.session === opened ? { ...work, session: next } : work));
       },
       () => {}, // A run without a record has nothing to put back.
     );
   };
-  useEffect(readInfo, [readInfo, busy, past, composing]);
+  const working = Object.values(works).filter((work) => work.busy);
+  useEffect(readInfo, [readInfo, working.length, acting, past, composing]);
 
-  // Every message is kept with its chat.
-  useEffect(() => {
-    if (!session?.goal) return;
+  const save = (session: Session) => {
     const turns = [...session.history, { message: session.goal, reply: replyOf(session) }];
     api
       .saveChat(session.path, { id: session.chat, turns, branches: branchesOf(session) })
       .then(refresh)
-      .catch((e) => setError(String(e)));
-  }, [session?.chat, session?.goal, session?.plan, session?.result, session?.failed, session?.branch]);
+      .catch((e) => edit(session.chat, (work) => ({ ...work, problem: String(e) })));
+  };
   const openSettings = () => setPage("settings");
 
   const add = async (path: string, setUp: boolean) => {
@@ -513,7 +499,7 @@ export function App() {
   useEffect(() => {
     atEnd.current = true;
     toEnd();
-  }, [session?.goal, session?.history, session?.approved, approval]);
+  }, [live?.goal, live?.history, live?.approved, approval]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -538,12 +524,6 @@ export function App() {
   }, [page, side, narrow, drawer, panel]);
 
   const project = projects.find((p) => p.path === selected) ?? null;
-  // The run on screen belongs to one project; "New" shows an empty thread instead.
-  const on = peek ?? session;
-  const live = !past && !composing && on?.path === selected ? on : null;
-  const setLive = (next: Session | null) => (peek ? setPeek(next) : setSession(next));
-  /** The chat on screen is the one that works, or worked last. */
-  const own = !!live && !peek;
   // What the right side shows as finished. A question leaves the run before it there.
   const answered = !!live && (!live.goal || (!!live.plan && !live.plan.tasks.length && live.plan.action !== "test"));
   const result = live?.result ?? (answered ? live.last : undefined);
@@ -556,7 +536,7 @@ export function App() {
       ({ diff, added, kept, undoable, resumable }) => {
         if (!current) return;
         setSaved({ branch: earlier, diff, there: added || kept, resumable });
-        if (undoable) setUndoable(earlier);
+        if (undoable) setUndoable((all) => ({ ...all, [selected]: earlier }));
         if (added) setApplied((all) => (all.includes(earlier) ? all : [...all, earlier]));
       },
       () => {}, // A run without a record has nothing to show.
@@ -565,7 +545,7 @@ export function App() {
   }, [earlier, selected]);
   const diff = earlier
     ? saved?.diff
-    : ((own && approval?.diff) || result?.diff || (own && changed) || live?.diff || undefined);
+    : (approval?.diff || result?.diff || (live && at?.changed) || live?.diff || undefined);
   // What the Merge button would merge: the run on screen, or the last one of this chat.
   const read = saved?.branch === earlier && saved?.there ? earlier : undefined;
   const branch = past ? (past.outcome === "passed" ? read : undefined) : (result?.branch ?? live?.plan?.pending ?? undefined);
@@ -575,16 +555,23 @@ export function App() {
     const kept = projects.find((p) => p.path === at.path)?.chats.find((c) => c.id === at.chat);
     return kept ? chatTitle(kept) : titleOf(at.history[0]?.message ?? at.goal);
   };
-  const now = { busy, asking: !!approval, applied };
-  const stands = session?.goal ? standing(session, now) : null;
+  const standsOf = ({ session, busy, approval }: Work) =>
+    session.goal ? standing(session, { busy, asking: !!approval, applied }) : null;
+  const tones: Record<string, Tone> = {};
+  for (const work of Object.values(works)) {
+    const tone = standsOf(work)?.tone ?? "idle";
+    // Good news is marked only until it was looked at.
+    tones[work.session.chat] = tone !== "idle" && tone !== "success" ? tone : work.unseen ? "success" : "idle";
+  }
+  const stands = live ? standsOf(at!) : null;
+  const waiting = live ? queueOf(queue, at!) : [];
   const title = past ? past.title || titleOf(past.goal) : live ? chatName(live) : "New chat";
-  const running = busy && own;
   const draftKey = past ? past.branch : live ? `${live.path} ${live.chat}` : `new ${selected}`;
 
   /** Sends what was typed, or the comments on lines, to the chat on screen. */
   const submit = (p: Project, goal: string, files: string[]) => {
-    if (busy) {
-      if (own && live) setQueue((all) => [...all, { id: Date.now(), path: live.path, chat: live.chat, goal, files }]);
+    if (running) {
+      setQueue((all) => [...all, { id: Date.now(), path: live.path, chat: live.chat, goal, files }]);
       return;
     }
     // A message carries on the chat that is open, or the one a past run belongs to.
@@ -600,16 +587,16 @@ export function App() {
             branches: [past.branch],
           });
     }
-    go({ composing: false });
-    send(p, chat, goal, files);
+    go({ chat: send(p, chat, goal, files), composing: false });
   };
   const answer = (reply: StepAnswer) => {
-    setApproval(null);
+    if (!live) return;
+    edit(live.chat, (work) => ({ ...work, approval: null }));
     setNotes([]);
     setSide("run");
-    void api.answerStep(reply);
+    void api.answerStep(live.chat, reply);
   };
-  const asksHere = own && !!approval;
+  const asksHere = !!approval;
   const sendNotes = () => {
     const text = asMessage(notes);
     if (asksHere) return answer({ approve: false, change: text });
@@ -618,9 +605,10 @@ export function App() {
     setSide("run");
   };
 
-  // Closing the window ends the run in it, so that is asked first.
+  // Closing the window ends the runs in it, so that is asked first.
+  const anyBusy = working.length > 0 || acting;
   const atWork = useRef(false);
-  atWork.current = busy;
+  atWork.current = anyBusy;
   useEffect(() => {
     const stop = getCurrentWindow().onCloseRequested((event) => {
       if (!atWork.current) return;
@@ -632,31 +620,16 @@ export function App() {
   useEffect(() => {
     if (closing !== "stopping") return;
     const close = () => void getCurrentWindow().destroy();
-    if (!busy) return close();
+    if (!anyBusy) return close();
     // A step that does not end is not waited for. The run can go on later either way.
     const timer = setTimeout(close, 10_000);
     return () => clearTimeout(timer);
-  }, [closing, busy]);
+  }, [closing, anyBusy]);
 
-  // Told by Windows when the chat needs the user or ends, if they are in another window.
-  const news = ((): keyof typeof NEWS | null => {
-    if (!session?.goal) return null;
-    if (approval) return "approval";
-    const { plan, result, failed } = session;
-    const adding = result && !result.held && !added.current.has(result.branch);
-    if (busy || follows || adding) return null;
-    if (failed) return isStop(failed) ? null : "failed";
-    if (result) return applied.includes(result.branch) ? "added" : "waiting";
-    return !plan ? null : plan.tasks.length ? "plan" : "answer";
-  })();
-  const told = useRef("");
-  useEffect(() => {
-    if (!news || !session) return;
-    const key = [session.chat, session.history.length, news, approval?.task, approval?.diff.length].join(" ");
-    if (told.current === key) return;
-    told.current = key;
-    if (!document.hasFocus() && notifies()) void api.notify(chatName(session), NEWS[news]).catch(() => {});
-  }, [news, approval, session?.chat, session?.history]);
+  const problem = error || (live && at!.problem);
+  // A clash is asked about in the chat it came from.
+  const clash = clashes.find((c) => !c.chat || c.chat === live?.chat);
+  const settleClash = () => setClashes((all) => all.filter((c) => c !== clash));
 
   const here = started?.path === selected ? started : null;
   const tabs: { id: Side; label: string }[] = [
@@ -672,6 +645,19 @@ export function App() {
 
   return (
     <div className="relative flex h-screen overflow-hidden">
+      {Object.values(works).map((work) => (
+        <Keeper
+          key={work.session.chat}
+          work={work}
+          name={chatName(work.session)}
+          waiting={queueOf(queue, work)}
+          applied={applied}
+          offered={offered.current}
+          onSave={() => save(work.session)}
+          onAdd={(branch) => applyBranch(work.session.path, branch, work.session.chat)}
+          onNext={() => sendNext(work)}
+        />
+      ))}
       {page === "settings" ? (
         <SettingsNav section={section} onSection={setSection} onBack={() => setPage("thread")} />
       ) : !sidebar ? null : (
@@ -679,35 +665,25 @@ export function App() {
           projects={projects}
           selected={selected}
           page={composing && !past && page === "thread" ? "new" : page}
-          session={session}
+          works={Object.values(works)}
           past={past}
-          shown={composing ? undefined : on?.chat}
-          tone={stands?.tone}
+          shown={live?.chat}
+          tones={tones}
           updater={updater}
           onNew={() => newChat()}
           onSearch={() => setSearch(true)}
           onProjects={() => setPage("projects")}
           onSettings={openSettings}
           onRun={openRun}
+          onOpen={openWork}
           onUpdate={() => setUpdating(true)}
           onChat={openChat}
           onChanged={() => void refresh().catch((e) => setError(String(e)))}
           onError={setError}
           onNewIn={newChat}
-          onCloseChat={() => {
-            setSession(null);
-            setComposing(true);
-          }}
+          onCloseChat={drop}
           onDeleted={(branch) => setPast((current) => (current?.branch === branch ? null : current))}
-          onChatDeleted={(id) => {
-            if (peek?.chat === id) {
-              setPeek(null);
-              setComposing(true);
-            }
-            if (session?.chat !== id) return;
-            setSession(null);
-            setComposing(true);
-          }}
+          onChatDeleted={drop}
         />
       )}
 
@@ -727,7 +703,7 @@ export function App() {
             <h2 className="m-0 min-w-0 truncate text-sm font-semibold" title={title}>
               {title}
             </h2>
-            {own && stands && <Badge tone={stands.tone}>{stands.label}</Badge>}
+            {stands && <Badge tone={stands.tone}>{stands.label}</Badge>}
             <span className="flex-1" />
             <Button
               variant="ghost"
@@ -814,10 +790,11 @@ export function App() {
                   onContinue={
                     saved?.branch === past.branch && saved.resumable
                       ? () => {
-                          go({ composing: false });
+                          const chat = past.branch.split("/")[1] ?? String(Date.now());
+                          go({ chat, composing: false });
                           resume({
                             path: project.path,
-                            chat: past.branch.split("/")[1] ?? String(Date.now()),
+                            chat,
                             branches: [past.branch],
                             branch: past.branch,
                             goal: past.goal,
@@ -831,24 +808,22 @@ export function App() {
                 />
               ) : live ? (
                 <Live
+                  key={live.chat}
                   session={live}
-                  feed={own ? feed : []}
+                  feed={at!.feed}
                   busy={busy}
                   working={running}
                   applied={applied}
                   current={info?.branch ?? null}
-                  onApply={(branch) => applyBranch(live.path, branch)}
+                  onApply={(branch) => applyBranch(live.path, branch, live.chat)}
                   onCommit={() => void commit(live.goal.length < 60 ? live.goal : "Update")}
                   onRun={() => void startApp(project.path, runCommandOf(project.path), branchesOf(live))}
                   onShowPanel={() => openSide("run")}
                   onExecute={() => void actIn(live, async () => void (await executePlan(live)))}
-                  onSession={(next) => {
-                    setLive(next);
-                    if (!next) setComposing(true);
-                  }}
-                  onAct={act}
+                  onSession={(next) => (next ? patch(live.chat, next) : drop(live.chat))}
+                  onAct={(work) => inChat(live.chat, work)}
                   onChanges={() => seeChanges(0)}
-                  approval={own ? approval : null}
+                  approval={approval}
                   onAnswer={answer}
                   onContinue={() => resume(live)}
                   onRevise={(feedback) =>
@@ -889,10 +864,17 @@ export function App() {
           )}
         </div>
 
-        {error && (
+        {problem && (
           <div className="mx-auto mb-2 flex w-[min(46rem,calc(100%-2rem))] items-start gap-2 rounded-xl border border-error/30 bg-error/10 px-3 py-2 text-sm">
-            <span className="min-w-0 flex-1 whitespace-pre-wrap">{error}</span>
-            <Button variant="muted" size="sm" onClick={() => setError("")}>
+            <span className="min-w-0 flex-1 whitespace-pre-wrap">{problem}</span>
+            <Button
+              variant="muted"
+              size="sm"
+              onClick={() => {
+                setError("");
+                if (live) edit(live.chat, (work) => ({ ...work, problem: "" }));
+              }}
+            >
               Dismiss
             </Button>
           </div>
@@ -906,15 +888,13 @@ export function App() {
             draftKey={draftKey}
             busy={busy}
             running={running}
-            elsewhere={
-              busy && session && !own ? { title: chatName(session), open: () => openRun(session.path, null) } : null
-            }
             info={info}
             starter={starter}
-            queue={own ? waiting : []}
-            paused={!busy && !follows}
+            queue={waiting}
+            paused={!busy && !!live && !follows(at!, waiting, applied)}
             onUnqueue={(id) => setQueue((all) => all.filter((q) => q.id !== id))}
-            onSendNow={sendNext}
+            onSendNow={() => at && sendNext(at)}
+            onStop={() => void api.stop(live?.chat)}
             onStages={setStages}
             onError={setError}
             onSkills={() => {
@@ -944,7 +924,7 @@ export function App() {
               first={viewing}
               notes={notes}
               onNotes={setNotes}
-              onSend={!busy || running ? sendNotes : undefined}
+              onSend={sendNotes}
               sendLabel={asksHere ? "Ask for these changes" : running ? "Send when this run ends" : "Send"}
             />
           )}
@@ -966,8 +946,8 @@ export function App() {
               key={project.path}
               // A question has no stages to follow.
               steps={
-                own && live?.goal && (running || feed.length > 0) && !(live.plan && !live.plan.tasks.length && !running)
-                  ? steps
+                live?.goal && (running || at!.feed.length > 0) && !(live.plan && !live.plan.tasks.length && !running)
+                  ? at!.steps
                   : null
               }
               direct={!!live?.plan?.direct}
@@ -978,10 +958,10 @@ export function App() {
               busy={busy}
               branch={branch}
               applied={!!branch && applied.includes(branch)}
-              onUndo={branch && branch === undoable ? () => undo(project.path, branch) : undefined}
+              onUndo={branch && branch === undoable[project.path] ? () => undo(project.path, branch, live?.chat) : undefined}
               info={info}
               files={files}
-              onApply={(branch) => applyBranch(project.path, branch)}
+              onApply={(branch) => applyBranch(project.path, branch, live?.chat)}
               onCommit={commit}
               onChanges={seeChanges}
               onOpenFolder={openFolder}
@@ -990,14 +970,15 @@ export function App() {
                 live &&
                 result && (
                   <Publish
+                    key={live.chat}
                     session={live}
                     result={result}
                     busy={busy}
                     applied={applied}
                     current={info?.branch ?? null}
                     plain={!!info?.plain}
-                    onSession={setLive}
-                    onAct={act}
+                    onSession={(next) => patch(live.chat, next)}
+                    onAct={(work) => inChat(live.chat, work)}
                   />
                 )
               }
@@ -1017,7 +998,7 @@ export function App() {
         onSettings={openSettings}
       />
 
-      <Dialog open={!!clash} title="These files differ in your folder" onClose={() => setClash(null)}>
+      <Dialog open={!!clash} title="These files differ in your folder" onClose={settleClash}>
         <ul className="m-0 max-h-40 overflow-auto pl-5 font-mono text-xs leading-6">
           {clash?.files.map((file) => (
             <li key={file}>{file}</li>
@@ -1028,7 +1009,7 @@ export function App() {
           way, and nothing of yours is lost: replaced files stay in XForge's backup or your folder's history.
         </p>
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => setClash(null)}>
+          <Button variant="ghost" onClick={settleClash}>
             Cancel
           </Button>
           {(["mine", "runs"] as const).map((keep) => (
@@ -1037,9 +1018,9 @@ export function App() {
               variant={keep === "runs" ? "primary" : "ghost"}
               disabled={busy}
               onClick={() => {
-                const { path, branch } = clash!;
-                setClash(null);
-                applyBranch(path, branch, keep);
+                const { path, branch, chat } = clash!;
+                settleClash();
+                applyBranch(path, branch, chat, keep);
               }}
             >
               {keep === "runs" ? "Use the run's version" : "Keep mine"}
@@ -1050,12 +1031,12 @@ export function App() {
 
       <Dialog
         open={!!closing}
-        title={closing === "stopping" ? "Stopping the run…" : "Close while a run is working?"}
+        title={closing === "stopping" ? "Stopping…" : working.length > 1 ? `Close while ${working.length} chats are working?` : "Close while a run is working?"}
         onClose={() => setClosing((now) => (now === "stopping" ? now : null))}
       >
         <p className="text-sm leading-relaxed text-muted-foreground">
-          {session?.approved && !session.result
-            ? "The run stops. Its finished tasks are kept, and its chat has a Continue button when you come back."
+          {working.some(({ session }) => session.approved && !session.result)
+            ? "What is running stops. Finished tasks are kept, and the chat has a Continue button when you come back."
             : "What it is doing now stops, and you would have to ask again."}
         </p>
         <div className="flex justify-end gap-2">
@@ -1108,11 +1089,11 @@ export function App() {
         </div>
         {updater.status && <p className="text-xs text-muted-foreground">{updater.status}</p>}
         <div className="flex items-center justify-end gap-2">
-          {busy && <span className="text-xs text-muted-foreground">Wait for the current step to finish.</span>}
+          {anyBusy && <span className="text-xs text-muted-foreground">Wait until no chat is working.</span>}
           <Button variant="ghost" disabled={updater.installing} onClick={() => setUpdating(false)}>
             Later
           </Button>
-          <Button variant="primary" disabled={busy || updater.installing} onClick={updater.install}>
+          <Button variant="primary" disabled={anyBusy || updater.installing} onClick={updater.install}>
             Update now
           </Button>
         </div>

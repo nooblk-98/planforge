@@ -22,7 +22,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Cli, type Permission, type Project, type ProjectInfo, type Stage, type Status } from "./api";
 import { PresetBar } from "./PresetBar";
 import type { Queued } from "./session";
-import { Button, cn, Spinner } from "./ui";
+import { Button, cn } from "./ui";
 import { folderName, projectName } from "./util";
 
 type Props = {
@@ -33,8 +33,6 @@ type Props = {
   busy: boolean;
   /** The chat on screen is the one at work, so a message can wait for it. */
   running: boolean;
-  /** The chat at work, when it is not the one on screen. */
-  elsewhere: { title: string; open: () => void } | null;
   /** Whose unsent text this is: a chat, or a project's next new one. */
   draftKey: string;
   info: ProjectInfo | null;
@@ -54,6 +52,7 @@ type Props = {
   onAddProject: () => void;
   onSwitch: (branch: string) => void;
   onSkills: () => void;
+  onStop: () => void;
   onSend: (project: Project, goal: string, files: string[]) => void;
 };
 
@@ -76,7 +75,7 @@ let lastSent = "";
 const mentionAt = (text: string, cursor: number) => /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, cursor))?.[1] ?? null;
 
 export function Composer(props: Props) {
-  const { project, stages, statuses, busy, running, elsewhere, draftKey, info, onStages, onError } = props;
+  const { project, stages, statuses, busy, running, draftKey, info, onStages, onError } = props;
   const [goal, setGoal] = useState(() => drafts.get(draftKey)?.goal ?? "");
   const [files, setFiles] = useState<string[]>(() => drafts.get(draftKey)?.files ?? []);
   const [cursor, setCursor] = useState(0);
@@ -136,7 +135,7 @@ export function Composer(props: Props) {
     box.current?.focus();
   };
 
-  const ready = !!goal.trim() && (!busy || running);
+  const ready = !!goal.trim();
   const send = () => {
     if (!ready) return;
     lastSent = goal.trim();
@@ -166,20 +165,6 @@ export function Composer(props: Props) {
               {file}
             </button>
           ))}
-        </div>
-      )}
-      {elsewhere && (
-        <div className="mb-2 flex items-center gap-2 rounded-xl border bg-card py-1.5 pr-1.5 pl-3 text-sm">
-          <Spinner className="size-3.5 text-primary" />
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">
-            Working on <span className="text-foreground">{elsewhere.title}</span>. One run at a time.
-          </span>
-          <Button variant="ghost" size="sm" onClick={elsewhere.open}>
-            Open
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => void api.stop()}>
-            Stop it
-          </Button>
         </div>
       )}
       {props.queue.length > 0 && (
@@ -299,7 +284,7 @@ export function Composer(props: Props) {
             onSkills={props.onSkills}
           />
           {running && (
-            <Button size="icon" className="rounded-full" title="Stop this run" onClick={() => void api.stop()}>
+            <Button size="icon" className="rounded-full" title="Stop this run" onClick={props.onStop}>
               <Square className="size-3.5! fill-current" />
             </Button>
           )}
@@ -308,7 +293,7 @@ export function Composer(props: Props) {
               variant="primary"
               size="icon"
               className="ml-1 rounded-full"
-              title={running ? "Send when this run ends" : elsewhere ? "Another chat is at work" : "Send"}
+              title={running ? "Send when this run ends" : "Send"}
               disabled={!ready}
               onClick={send}
             >

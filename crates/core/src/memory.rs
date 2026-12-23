@@ -1,9 +1,13 @@
 //! What XForge knows about one project, as plain Markdown the user can edit.
-use anyhow::Result;
+use crate::process;
+use anyhow::{bail, Result};
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 const REQUIREMENTS: &str = "requirements.md";
 const FILES: &[&str] = &[
@@ -17,6 +21,21 @@ const MAX_REQUIREMENT: usize = 300;
 
 pub struct Memory {
     pub dir: PathBuf,
+}
+
+/// The projects someone has a turn in, by memory folder.
+static TAKEN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+static FREED: Condvar = Condvar::new();
+
+/// See `Memory::turn`.
+pub struct Turn(PathBuf);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut taken = TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
+        taken.remove(&self.0);
+        FREED.notify_all();
+    }
 }
 
 /// `%APPDATA%\PlanForge` on Windows; override with PLANFORGE_HOME. The folder keeps the
@@ -46,6 +65,23 @@ impl Memory {
         Ok(Self { dir })
     }
 
+    /// Waits until no other run changes this project's folder, branches or memory. Runs work
+    /// side by side in their own copies, but these are shared. Keep it short, and never take
+    /// a second turn while holding one.
+    pub fn turn(&self) -> Result<Turn> {
+        let mut taken = TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
+        while !taken.insert(self.dir.clone()) {
+            if process::stopped() {
+                bail!("Stopped by you");
+            }
+            taken = FREED
+                .wait_timeout(taken, Duration::from_millis(200))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        Ok(Turn(self.dir.clone()))
+    }
+
     /// The memory as prompt text, or an empty string for a new project.
     pub fn as_prompt(&self) -> Result<String> {
         let mut text = String::new();
@@ -60,6 +96,7 @@ impl Memory {
 
     /// Keeps what the user asks of this project from now on, and returns what was new.
     pub fn add_requirements(&self, asked: &[String]) -> Result<Vec<String>> {
+        let _turn = self.turn()?;
         let path = self.dir.join(REQUIREMENTS);
         let mut text = fs::read_to_string(&path)?;
         if !text.is_empty() && !text.ends_with('\n') {
@@ -86,6 +123,7 @@ impl Memory {
     }
 
     pub fn forget_requirement(&self, requirement: &str) -> Result<()> {
+        let _turn = self.turn()?;
         let path = self.dir.join(REQUIREMENTS);
         let line = format!("- {requirement}");
         let kept: String = fs::read_to_string(&path)?

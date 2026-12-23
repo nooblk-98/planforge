@@ -422,7 +422,7 @@ export function Live({ session, feed, busy, working, applied, current, onApply, 
             variant="primary"
             className="self-start"
             disabled={busy}
-            onClick={() => void onAct(async () => onSession({ ...session, tried: await api.testProject() }))}
+            onClick={() => void onAct(async () => onSession({ ...session, tried: await api.testProject(session.chat, session.path) }))}
           >
             Run and test the project
           </Button>
@@ -606,7 +606,7 @@ export function Publish({ session, result, busy, applied, current, plain, onSess
           disabled={busy || !ready || !!draft}
           onClick={() =>
             void onAct(async () => {
-              const next = await api.draft(session.path, result.branch);
+              const next = await api.draft(session.chat, session.path, result.branch);
               onSession({ ...session, draft: next });
             })
           }

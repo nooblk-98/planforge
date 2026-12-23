@@ -1,9 +1,10 @@
 //! Runs a child process with a prompt on stdin, captured output and a time limit.
 use anyhow::{bail, Context, Result};
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,37 +14,44 @@ pub struct Output {
     pub stderr: String,
 }
 
-static STOPPED: AtomicBool = AtomicBool::new(false);
+/// One run's Stop button. Pressing it ends the process that run is waiting for, and any it
+/// would start next. Other runs go on.
+#[derive(Clone, Default)]
+pub struct Stop(Arc<AtomicBool>);
 
-/// Stops the running process, and any started after it, until `resume`.
-/// For the desktop app's Stop button, which runs one action at a time.
-pub fn stop() {
-    STOPPED.store(true, Ordering::SeqCst);
+impl Stop {
+    pub fn press(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
-/// Whether Stop was pressed, for a wait that is not on a child process.
+thread_local! {
+    /// The Stop of the action this thread works on. An action stays on one thread.
+    static STOP: RefCell<Option<Stop>> = const { RefCell::new(None) };
+}
+
+/// Whether Stop was pressed for this action, for a wait that is not on a child process.
 pub fn stopped() -> bool {
-    STOPPED.load(Ordering::SeqCst)
+    STOP.with_borrow(|stop| {
+        stop.as_ref()
+            .is_some_and(|stop| stop.0.load(Ordering::SeqCst))
+    })
 }
 
-pub fn resume() {
-    STOPPED.store(false, Ordering::SeqCst);
-}
-
-/// One action that Stop can end. Stop is forgotten when it starts and again when it is
-/// dropped, so the git and CLI calls between two actions work.
+/// One action that Stop can end, on the thread that starts it. Stop is forgotten when it
+/// is dropped, so the git and CLI calls after it work.
 pub struct Action(());
 
 impl Action {
-    pub fn start() -> Self {
-        resume();
+    pub fn start(stop: Stop) -> Self {
+        STOP.set(Some(stop));
         Self(())
     }
 }
 
 impl Drop for Action {
     fn drop(&mut self) {
-        resume();
+        STOP.set(None);
     }
 }
 
@@ -86,7 +94,7 @@ pub fn watch(
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if STOPPED.load(Ordering::SeqCst) {
+        if stopped() {
             group.end(&mut child);
             bail!("Stopped by you");
         }

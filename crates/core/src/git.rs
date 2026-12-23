@@ -34,11 +34,28 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     git_with(dir, None, args)
 }
 
+/// Another program that has the repository open, such as an editor, holds git's index for a
+/// moment. Git then does nothing at all, so the same command is tried again.
 fn git_with(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String> {
+    let mut tries = 0;
+    loop {
+        match git_once(dir, index, args) {
+            Err(error) if tries < 15 && format!("{error}").contains("index.lock") => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            result => return result,
+        }
+    }
+}
+
+fn git_once(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String> {
     let mut cmd = Command::new("git");
     // A password prompt would wait unseen until the time limit.
     cmd.current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
+        // Only looking, such as `status`, must not lock out a merge that runs beside it.
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
@@ -365,6 +382,10 @@ pub fn restore_worktree(repo: &Path, path: &Path, branch: &str, base: &str) -> R
 
 /// `Some` names the files that clash, and then the folder is as it was.
 fn merge(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Option<Vec<String>>> {
+    let merging = || git(repo, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok();
+    if merging() {
+        bail!("Your folder is in the middle of a merge. Finish it or take it back first.");
+    }
     let Err(error) = git(repo, &["merge", "--no-edit", branch]) else {
         return Ok(None);
     };
@@ -377,8 +398,13 @@ fn merge(repo: &Path, branch: &str, keep: Option<Keep>) -> Result<Option<Vec<Str
     match resolved {
         Ok(()) => Ok(None),
         Err(error) => {
-            // Leaves the folder as it was.
-            let _ = git(repo, &["merge", "--abort"]);
+            // Leaves the folder as it was. A merge that never began has nothing to take back.
+            if merging() {
+                git(repo, &["merge", "--abort"]).context(
+                    "The changes clash with your folder, and the merge could not be taken back. Run \
+                     `git merge --abort` there",
+                )?;
+            }
             if keep.is_none() && !clashed.is_empty() {
                 return Ok(Some(clashed));
             }

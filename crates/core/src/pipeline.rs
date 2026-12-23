@@ -293,6 +293,8 @@ impl Pipeline<'_> {
         plan: &Plan,
         approve: &dyn Fn(Approval) -> Reply,
     ) -> Result<Finished> {
+        // Another run of this project may be starting too, or being added to the folder.
+        let turn = self.memory.turn()?;
         git::snapshot(&self.repo)?;
         if !git::changes(&self.repo)?.is_empty() {
             (self.on_event)(Event::Warning {
@@ -306,6 +308,7 @@ impl Pipeline<'_> {
         let base_commit = git::head(&self.repo)?;
         let base_branch = self.started_from()?;
         git::add_worktree(&self.repo, &worktree, &branch)?;
+        drop(turn);
 
         let (path, _) = records::file(&self.memory.dir, &branch)?;
         fs::create_dir_all(self.memory.dir.join("runs"))?;
@@ -545,12 +548,14 @@ impl Pipeline<'_> {
     /// Runs the project as it is now, when the user asks for that. Nothing is changed:
     /// it happens in a copy that is removed afterwards.
     pub fn check_app(&self, goal: &str) -> Result<Tried> {
+        let turn = self.memory.turn()?;
         git::snapshot(&self.repo)?;
         let id = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
         let branch = format!("planforge/check-{id}");
         let worktree = self.data.join("worktrees").join(format!("check-{id}"));
         fs::create_dir_all(self.data.join("worktrees"))?;
         git::add_worktree(&self.repo, &worktree, &branch)?;
+        drop(turn);
         let tried = self
             .set_up(&worktree)
             .and_then(|()| self.try_once(goal, "", &worktree, 1));
@@ -564,7 +569,9 @@ impl Pipeline<'_> {
         (self.on_event)(Event::Trying { attempt });
         let prompt = format!(
             "{}\nA temporary script is fine; everything you write is thrown away. Do not fix anything, do not \
-             commit, install nothing outside this directory, and stop every process you start.\n\
+             commit, install nothing outside this directory, and stop every process you start. Other copies of this \
+             project may be running on this computer: use a free port of your own where you can, never stop a process \
+             you did not start, and make sure that what you look at is this copy.\n\
              Reply with a short report of what you ran and saw, and what is broken. The last line must be \
              exactly `RESULT: PASS` or `RESULT: FAIL`.\n\n# Goal\n{goal}\n\n# What was built\n{built}\n\n{}",
             self.agents.prompt(Stage::Test),

@@ -16,7 +16,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Chat, type PastRun, type Project } from "./api";
 import { RowMenu } from "./RowMenu";
-import type { Session } from "./session";
+import type { Work } from "./session";
 import { Button, cn, Dialog, Dot, Input, Keys, Logo, type Tone } from "./ui";
 import type { Updater } from "./update";
 import { ago, chatTitle, looseRuns, projectName, titleOf, useNow } from "./util";
@@ -25,18 +25,21 @@ type Props = {
   projects: Project[];
   selected: string | null;
   page: string;
-  session: Session | null;
+  /** The chats that are open. Several can be at work. */
+  works: Work[];
   past: PastRun | null;
-  /** The chat on screen, which is another one when the user looks around during a run. */
+  /** The chat on screen. */
   shown?: string;
-  /** Where the chat in `session` stands, when that is worth a mark. */
-  tone?: Tone;
+  /** Where each open chat stands, when that is worth a mark. */
+  tones: Record<string, Tone>;
   updater: Updater;
   onNew: () => void;
   onSearch: () => void;
   onProjects: () => void;
   onSettings: () => void;
-  onRun: (path: string, run: PastRun | null) => void;
+  onRun: (path: string, run: PastRun) => void;
+  /** Show a chat that is open. */
+  onOpen: (path: string, chat: string) => void;
   onChat: (path: string, chat: Chat) => void;
   onChatDeleted: (id: string) => void;
   onUpdate: () => void;
@@ -45,8 +48,8 @@ type Props = {
   onError: (error: string) => void;
   /** Start an empty chat in a project. */
   onNewIn: (path: string) => void;
-  /** Put away the chat on screen. */
-  onCloseChat: () => void;
+  /** Put away an open chat. */
+  onCloseChat: (id: string) => void;
   onDeleted: (branch: string) => void;
 };
 
@@ -99,7 +102,7 @@ function useFolds(selected: string | null) {
 }
 
 export function Sidebar(props: Props) {
-  const { projects, session, past, tone = "idle", updater } = props;
+  const { projects, works, past, tones, updater } = props;
   const now = useNow();
   const { isOpen, toggle } = useFolds(props.selected);
   const [asking, setAsking] = useState<Asking | null>(null);
@@ -126,9 +129,14 @@ export function Sidebar(props: Props) {
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
         {projects.map((project) => {
           const open = isOpen(project.path);
-          const runs = looseRuns(project, session?.branch);
-          const here = session?.path === project.path ? session : null;
-          const unsaved = here && !project.chats.some((c) => c.id === here.chat) ? here : null;
+          const here = works.filter((w) => w.session.path === project.path);
+          const runs = looseRuns(
+            project,
+            here.flatMap(({ session }) => session.branch ?? []),
+          );
+          const unsaved = here.filter(({ session: s }) => s.goal && !project.chats.some((c) => c.id === s.chat));
+          const marks = here.map(({ session }) => tones[session.chat]);
+          const mark = (["warning", "running"] as const).find((tone) => marks.includes(tone));
           return (
             <div key={project.path} className="mb-1">
               <RowMenu
@@ -177,8 +185,8 @@ export function Sidebar(props: Props) {
                     <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
                     <Folder className="size-3.5" />
                     <span className="min-w-0 flex-1 truncate text-left">{projectName(project)}</span>
-                    {/* Its chats are folded away, so the project says that one is at work. */}
-                    {!open && here && (tone === "running" || tone === "warning") && <Dot tone={tone} />}
+                    {/* Its chats are folded away, so the project says that one is at work or waits. */}
+                    {!open && mark && <Dot tone={mark} />}
                   </button>
                   <Button
                     variant="muted"
@@ -193,22 +201,23 @@ export function Sidebar(props: Props) {
               </RowMenu>
               {open && (
                 <div className="ml-3.5 flex flex-col gap-px border-l pl-1.5">
-                  {unsaved && (
+                  {unsaved.map(({ session: { chat, goal } }) => (
                     <Thread
-                      title={titleOf(unsaved.goal)}
-                      tone={tone}
-                      active={props.page === "thread" && !past && props.shown === unsaved.chat}
-                      onClick={() => props.onRun(project.path, null)}
+                      key={chat}
+                      title={titleOf(goal)}
+                      tone={tones[chat] ?? "idle"}
+                      active={props.page === "thread" && !past && props.shown === chat}
+                      onClick={() => props.onOpen(project.path, chat)}
                     />
-                  )}
+                  ))}
                   {project.chats.map((chat) => {
-                    const open = here?.chat === chat.id;
+                    const idle = here.some((w) => w.session.chat === chat.id && !w.busy);
                     const title = chatTitle(chat);
                     return (
                       <RowMenu
                         key={chat.id}
                         actions={[
-                          ...(open ? [{ label: "Close chat", icon: <X />, run: props.onCloseChat }] : []),
+                          ...(idle ? [{ label: "Close chat", icon: <X />, run: () => props.onCloseChat(chat.id) }] : []),
                           {
                             label: "Rename",
                             icon: <Pencil />,
@@ -240,7 +249,7 @@ export function Sidebar(props: Props) {
                         <Thread
                           title={title}
                           time={ago(chat.id, now)}
-                          tone={open ? tone : "idle"}
+                          tone={tones[chat.id] ?? "idle"}
                           active={props.page === "thread" && !past && props.shown === chat.id}
                           onClick={() => props.onChat(project.path, chat)}
                         />
@@ -288,7 +297,7 @@ export function Sidebar(props: Props) {
                       />
                     </RowMenu>
                   ))}
-                  {!runs.length && !project.chats.length && !unsaved && (
+                  {!runs.length && !project.chats.length && !unsaved.length && (
                     <span className="px-2 py-1 text-xs text-muted-foreground">No chats yet</span>
                   )}
                 </div>

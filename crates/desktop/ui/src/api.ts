@@ -124,8 +124,9 @@ export type Model = { id: string; name: string; detail: string; efforts: string[
 export type Update = { version: string; changelog: string };
 
 export const api = {
-  plan: (path: string, goal: string, test: string, setup: string, history: Turn[], files: string[], branches: string[]) =>
-    invoke<Plan>("plan", { path, goal, test, setup, history, files, branches }),
+  /** `chat` names the conversation, which Stop, answers and events go by. */
+  plan: (chat: string, path: string, goal: string, test: string, setup: string, history: Turn[], files: string[], branches: string[]) =>
+    invoke<Plan>("plan", { chat, path, goal, test, setup, history, files, branches }),
   projectInfo: (path: string) => invoke<ProjectInfo>("project_info", { path }),
   /** Returns the files that clash, or none when the changes were applied. */
   applyRun: (path: string, branch: string, keep?: "mine" | "runs") =>
@@ -139,16 +140,17 @@ export const api = {
   commitFolder: (path: string, message: string) => invoke<void>("commit_folder", { path, message }),
   openRun: (path: string, branch: string) => invoke<OpenedRun>("open_run", { path, branch }),
   /** Carries on a run that was stopped, failed or cut off. */
-  resumeRun: (path: string, branch: string) => invoke<Result>("resume_run", { path, branch }),
+  resumeRun: (chat: string, path: string, branch: string) => invoke<Result>("resume_run", { chat, path, branch }),
   /** Keeps a pasted picture as a file, to attach it. */
   keepPicture: (bytes: ArrayBuffer, kind: string) => invoke<string>("keep_picture", bytes, { headers: { kind } }),
   notify: (title: string, body: string) => invoke<void>("notify", { title, body }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
-  execute: () => invoke<Result>("execute"),
-  draft: (path: string, branch: string) => invoke<Draft>("draft", { path, branch }),
+  execute: (chat: string, path: string) => invoke<Result>("execute", { chat, path }),
+  draft: (chat: string, path: string, branch: string) => invoke<Draft>("draft", { chat, path, branch }),
   publish: (path: string, draft: Draft) =>
     invoke<{ branch: string; url?: string; updated?: boolean; pushedOnly?: string }>("publish_run", { path, draft }),
-  stop: () => invoke<void>("stop"),
+  /** Stops one chat, or all of them. */
+  stop: (chat?: string) => invoke<void>("stop", { chat }),
   forgetRequirement: (path: string, requirement: string) =>
     invoke<void>("forget_requirement", { path, requirement }),
   rememberLesson: (path: string, lesson: string) => invoke<void>("remember_lesson", { path, lesson }),
@@ -164,7 +166,7 @@ export const api = {
   setModel: (stage: StageName, model: string | null) => invoke<Stage[]>("set_model", { stage, model }),
   addSkill: (stages: StageName[], source: string) => invoke<Stage[]>("add_skill", { stages, source }),
   removeSkill: (stage: StageName, name: string) => invoke<Stage[]>("remove_skill", { stage, name }),
-  answerStep: (reply: StepAnswer) => invoke<void>("answer_step", { reply }),
+  answerStep: (chat: string, reply: StepAnswer) => invoke<void>("answer_step", { chat, reply }),
   permission: () => invoke<Permission>("permission"),
   setPermission: (level: Permission) => invoke<void>("set_permission", { level }),
   setEffort: (stage: StageName, effort: string | null) => invoke<Stage[]>("set_effort", { stage, effort }),
@@ -175,7 +177,8 @@ export const api = {
   renameProject: (path: string, name: string) => invoke<void>("rename_project", { path, name }),
   renameRun: (path: string, branch: string, title: string) => invoke<void>("rename_run", { path, branch, title }),
   deleteRun: (path: string, branch: string) => invoke<void>("delete_run", { path, branch }),
-  testProject: () => invoke<{ passed: boolean; ran: boolean; report: string }>("test_project"),
+  testProject: (chat: string, path: string) =>
+    invoke<{ passed: boolean; ran: boolean; report: string }>("test_project", { chat, path }),
   push: (path: string) => invoke<void>("push_run", { path }),
   setGoUsage: (allowed: boolean) => invoke<void>("set_go_usage", { allowed }),
   limits: (cli: Cli) => invoke<Limits>("limits", { cli }),

@@ -55,9 +55,9 @@ export const chatTitle = (chat: Chat) => chat.title || titleOf(chat.turns[0]?.me
 export const UNFINISHED = "Did not finish: ";
 
 /** The runs to list on their own. One that belongs to a chat is inside it. */
-export function looseRuns(project: Project, also?: string) {
+export function looseRuns(project: Project, also: string[]) {
   const inChats = new Set(project.chats.flatMap((c) => c.branches));
-  if (also) inChats.add(also);
+  also.forEach((branch) => inChats.add(branch));
   const failed = new Set(
     project.chats.flatMap((c) => c.turns.filter((t) => t.reply.startsWith(UNFINISHED)).map((t) => t.message)),
   );

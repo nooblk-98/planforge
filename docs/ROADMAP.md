@@ -10,8 +10,8 @@
    0.6.0 adds a line-numbered diff viewer with a split view, plan feedback and a collapsible sidebar, with ideas (no copied code)
    from Vibe Kanban, 1Code, OpenCode and cdesktop.
 
-   0.17.0 adds Continue for runs that ended early, comments on changed lines, pictures and reading other chats during a
-   run. Next: runs side by side, each with its own Stop, and `planforge resume` for the command line.
+   0.17.0 adds Continue for runs that ended early, comments on changed lines and pictures. 0.18.0 lets
+   chats work side by side. Next: `planforge resume` for the command line.
 
 4. **Live output.** Move OpenCode from `run` to `opencode serve` over HTTP for streaming and cancelling.
 5. **SSH remotes.** Use Windows' built-in `ssh.exe`. Run each task on the server in a Docker container with only the
