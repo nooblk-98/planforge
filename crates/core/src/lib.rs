@@ -14,6 +14,7 @@ pub mod opencode;
 pub mod pipeline;
 pub mod process;
 pub mod publish;
+pub mod records;
 pub mod run;
 pub mod skills;
 pub mod stage;

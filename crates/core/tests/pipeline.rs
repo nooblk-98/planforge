@@ -98,7 +98,10 @@ fn run_with_setup(
     let events = RefCell::new(Vec::new());
     let on_event = |e: Event| {
         // What the agents are doing is tested where it is read, in `activity`.
-        if matches!(e, Event::Activity { .. } | Event::Changes { .. }) {
+        if matches!(
+            e,
+            Event::Activity { .. } | Event::Changes { .. } | Event::Started { .. }
+        ) {
             return;
         }
         let name = format!("{e:?}");
@@ -299,6 +302,7 @@ fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
         model: Some(model.into()),
         effort: Some(format!("{}-effort", stage.name())),
         skills: skills::installed(&data, stage).unwrap(),
+        images: Vec::new(),
     };
     let memory = Memory::open(&data, &s.repo).unwrap();
     let pipeline = Pipeline {
@@ -338,7 +342,7 @@ fn each_stage_gets_its_own_model_and_skills_and_can_publish() {
     };
     let plan = pipeline.plan("say hello").unwrap();
     let done = pipeline.execute("say hello", &plan).unwrap();
-    let draft = pipeline.draft("say hello", &done).unwrap();
+    let draft = pipeline.draft("say hello", &done.branch).unwrap();
     assert_eq!(draft.title, "Add hello");
 
     let calls = fs::read_to_string(&log).unwrap();
@@ -558,7 +562,7 @@ fn a_task_the_user_turns_down_is_not_committed() {
     let seen = RefCell::new(String::new());
     let result = pipeline.execute_with("say hello", &plan, &|approval| {
         seen.borrow_mut().push_str(approval.diff);
-        false
+        Reply::No
     });
     assert!(result
         .err()
@@ -741,4 +745,150 @@ fn a_tester_that_cannot_run_says_why_and_sends_nothing_back() {
     assert!(!tried.ran && !tried.passed);
     assert!(tried.report.contains("model not found"), "{}", tried.report);
     assert!(!replanned.get());
+}
+
+/// Plans two tasks. The first is done; at the second the coder hits its limit until the file
+/// `renewed` is there.
+const TWO_TASKS: &str = r#"
+prompt=$(cat)
+say() { printf '{"type":"result","is_error":false,"structured_output":%s}' "$1"; }
+case "$prompt" in
+  "Plan this"*) say '{"summary":"s","tasks":[{"title":"First","instructions":"write one","acceptance":[]},{"title":"Second","instructions":"write two","acceptance":[]}]}' ;;
+  "Review this"*) say '{"approved":true,"feedback":""}' ;;
+  "From this run"*) say '{"lessons":[]}' ;;
+  "Try the app"*) printf '{"type":"result","is_error":false,"result":"RESULT: PASS"}' ;;
+esac
+"#;
+
+fn two_step_pipeline<'a>(s: &Setup, memory: &'a Memory, coder: &str) -> Pipeline<'a> {
+    let bin = s.dir.path();
+    let timeout = Duration::from_secs(20);
+    Pipeline {
+        clis: Clis {
+            claude: Some(Claude {
+                binary: script(bin, "claude", TWO_TASKS),
+                timeout,
+            }),
+            opencode: Some(OpenCode {
+                binary: script(bin, "opencode", coder),
+                timeout,
+            }),
+            codex: None,
+        },
+        agents: Agents::default(),
+        repo: s.repo.clone(),
+        data: bin.join("data"),
+        memory,
+        setup_command: None,
+        test_command: None,
+        on_event: &|_| {},
+        usage: Default::default(),
+    }
+}
+
+#[test]
+fn a_run_that_hit_a_limit_goes_on_from_its_finished_task() {
+    let s = setup();
+    let bin = s.dir.path().display().to_string();
+    let coder = format!(
+        r#"
+prompt=$(cat)
+echo "$prompt" >> {bin}/prompts
+case "$prompt" in
+  *"write one"*) echo one > one.txt; echo x >> {bin}/first ;;
+  *"write two"*)
+    echo half > two.txt
+    if [ ! -f {bin}/renewed ]; then echo '{{"type":"error","error":{{"data":{{"message":"usage limit reached"}}}}}}'; exit 1; fi
+    echo two > two.txt ;;
+esac
+echo '{{"type":"text","part":{{"text":"done"}}}}'
+"#
+    );
+    let memory = Memory::open(&s.dir.path().join("data"), &s.repo).unwrap();
+    let pipeline = two_step_pipeline(&s, &memory, &coder);
+    let plan = pipeline.plan("say both").unwrap();
+    let error = format!("{:#}", pipeline.execute("say both", &plan).err().unwrap());
+    assert!(error.contains("usage limit"), "{error}");
+    let branch = record(&s)["branch"].as_str().unwrap().to_owned();
+
+    // As after a crash: the record still says that it runs.
+    let (file, _) = planforge_core::records::file(&memory.dir, &branch).unwrap();
+    let mut cut = record(&s);
+    cut["outcome"] = json!("running");
+    cut["tasks"] = Value::Null;
+    planforge_core::records::save(&file, &cut).unwrap();
+
+    fs::write(s.dir.path().join("renewed"), "").unwrap();
+    let done = two_step_pipeline(&s, &memory, &coder)
+        .resume(&branch, &|_| Reply::Yes)
+        .unwrap();
+    assert_eq!(done.branch, branch);
+    assert_eq!(
+        git(&s.repo, &["show", &format!("{branch}:two.txt")]),
+        "two\n"
+    );
+    // The first task was not done again, and the coder was told about the half-done one.
+    let first = fs::read_to_string(s.dir.path().join("first")).unwrap();
+    assert_eq!(first.lines().count(), 1);
+    let prompts = fs::read_to_string(s.dir.path().join("prompts")).unwrap();
+    assert!(prompts.contains("cut short") && prompts.contains("usage limit"));
+    let record = record(&s);
+    assert_eq!(record["outcome"], "passed");
+    assert_eq!(record["error"], Value::Null);
+    assert_eq!(record["tasks"].as_array().unwrap().len(), 2);
+    assert_eq!(record["base_branch"], "main");
+    // A run that is done has nothing to go on with.
+    let again = two_step_pipeline(&s, &memory, &coder).resume(&branch, &|_| Reply::Yes);
+    assert!(again.is_err());
+}
+
+#[test]
+fn the_user_can_ask_for_changes_before_a_task_is_committed() {
+    let s = setup();
+    let coder = r#"
+case "$(cat)" in
+  *"make it blue"*) echo blue > one.txt ;;
+  *"write two"*) echo two >> two.txt ;;
+  *) echo red > one.txt ;;
+esac
+echo '{"type":"text","part":{"text":"done"}}'
+"#;
+    let memory = Memory::open(&s.dir.path().join("data"), &s.repo).unwrap();
+    let pipeline = two_step_pipeline(&s, &memory, coder);
+    let plan = pipeline.plan("say both").unwrap();
+    let asked = RefCell::new(0);
+    let done = pipeline
+        .execute_with("say both", &plan, &|_| {
+            *asked.borrow_mut() += 1;
+            match *asked.borrow() {
+                1 => Reply::Change("make it blue".into()),
+                _ => Reply::Yes,
+            }
+        })
+        .unwrap();
+    assert_eq!(*asked.borrow(), 3);
+    let show = |file: &str| git(&s.repo, &["show", &format!("{}:{file}", done.branch)]);
+    assert_eq!(show("one.txt"), "blue\n");
+    assert_eq!(show("two.txt"), "two\n");
+
+    // Added, undone, and built on again: it still belongs to the user's branch.
+    let repo_git::Applied::Done(undo) = repo_git::apply(&s.repo, &done.branch, None).unwrap()
+    else {
+        panic!("it clashed")
+    };
+    repo_git::remove_worktree(&s.repo, &done.worktree, None).unwrap();
+    assert!(repo_git::can_undo(&s.repo, &undo));
+    repo_git::undo(&s.repo, &undo).unwrap();
+    let base = record(&s)["base_commit"].as_str().unwrap().to_owned();
+    repo_git::restore_worktree(&s.repo, &done.worktree, &done.branch, &base).unwrap();
+    let mut next = two_step_pipeline(&s, &memory, coder);
+    next.repo = done.worktree.clone();
+    let after = next.execute("say more", &plan);
+    assert_eq!(
+        after
+            .unwrap_or_else(|e| panic!("{e:#}"))
+            .base_branch
+            .as_deref(),
+        Some("main")
+    );
 }

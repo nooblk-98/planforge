@@ -1,6 +1,6 @@
 //! Conversations, kept per project so a later message carries one on.
 use anyhow::{Context, Result};
-use planforge_core::{git, memory};
+use planforge_core::{git, memory, records};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -37,7 +37,12 @@ fn read(file: &Path) -> Result<Chat> {
 
 fn write(file: &Path, chat: &Chat) -> Result<()> {
     fs::create_dir_all(file.parent().context("a file without a folder")?)?;
-    Ok(fs::write(file, serde_json::to_string_pretty(chat)?)?)
+    let text = serde_json::to_string_pretty(chat)?;
+    // Opening a chat saves it as it was, which must not make it the newest.
+    if fs::read_to_string(file).is_ok_and(|old| old == text) {
+        return Ok(());
+    }
+    records::write(file, &text)
 }
 
 /// The newest first, by when each was last used.

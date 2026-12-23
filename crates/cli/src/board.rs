@@ -256,7 +256,7 @@ fn apply(inner: &mut Inner, event: &Event) {
         }
         // Only the count changes, which `event` keeps.
         Event::Replanned { .. } => finish(plan, State::Done),
-        Event::Warning { .. } | Event::Changes { .. } => {}
+        Event::Started { .. } | Event::Warning { .. } | Event::Changes { .. } => {}
         Event::Activity { text, .. } => {
             let text = text.lines().next().unwrap_or("");
             let text: String = text.chars().take(50).collect();
@@ -300,7 +300,7 @@ fn plain(event: &Event, tasks: usize) -> String {
         Event::Replanned { .. } => String::new(),
         Event::Describing => "[publish] writing the pull request".into(),
         Event::Warning { message } => format!("Warning: {message}"),
-        Event::Changes { .. } => String::new(),
+        Event::Started { .. } | Event::Changes { .. } => String::new(),
         Event::Activity { stage, text } => format!("[{}] {text}", stage.name()),
     }
 }

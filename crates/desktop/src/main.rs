@@ -14,10 +14,10 @@ use planforge_core::{
     limits::{self, Limits},
     memory::{self, Memory},
     opencode,
-    pipeline::{Approval, Event, Finished, Pipeline, Plan},
+    pipeline::{can_resume, Approval, Event, Finished, Pipeline, Plan, Reply},
     process,
     publish::{self, Draft, Published},
-    run, skills,
+    records, run, skills,
     stage::{Agents, Cli, Permission, Settings, Stage, BUILT_IN_PRESETS},
     update::Update,
     usage::Totals,
@@ -48,44 +48,128 @@ struct Project {
     setup: String,
 }
 
-/// The run on screen, from its plan to its pull request.
+/// What was planned last, which the user may run.
 struct Run {
     project: Project,
     goal: String,
     plan: Plan,
-    finished: Option<Finished>,
     usage: Totals,
-    /// Set when this follows up on a run whose changes are not in the folder yet.
-    from: Option<Last>,
-}
-
-/// The newest finished run, which a follow-up message builds on until it is applied.
-#[derive(Clone)]
-struct Last {
-    path: PathBuf,
-    worktree: PathBuf,
-    branch: String,
-    base_branch: Option<String>,
+    /// The run it builds on, when that is not in the folder yet.
+    from: Option<PathBuf>,
 }
 
 /// One agent action at a time: a command holds this lock for as long as it works.
 #[derive(Default)]
-struct App(Arc<Mutex<Current>>);
+struct App(Arc<Mutex<Option<Run>>>);
 
-#[derive(Default)]
-struct Current {
-    run: Option<Run>,
-    last: Option<Last>,
-    /// The newest applied run, so it can be taken back out.
-    undo: Option<(String, PathBuf, git::Undo)>,
+/// The branch of the run at work. Its record says "running", and so does the record of a
+/// run that was cut off when the app closed.
+static WORKING: Mutex<Option<String>> = Mutex::new(None);
+
+fn set_working(branch: Option<String>) {
+    *WORKING.lock().unwrap_or_else(PoisonError::into_inner) = branch;
+}
+
+const CUT_OFF: &str = "XForge was closed before this run ended.";
+
+/// A run's record as it stands, also when nothing was there to finish it.
+fn settled(mut record: Value) -> Value {
+    let working = WORKING.lock().unwrap_or_else(PoisonError::into_inner);
+    if record["outcome"] == "running" && record["branch"].as_str() != working.as_deref() {
+        record["outcome"] = json!("failed");
+        record["error"] = json!(CUT_OFF);
+    }
+    record
+}
+
+fn worktree(id: &str) -> PathBuf {
+    memory::data_dir().join("worktrees").join(id)
+}
+
+/// The newest finished run of a chat, when it still waits to be added to the folder. The
+/// next message builds on it, in its copy.
+fn waiting(repo: &Path, branches: &[String]) -> Result<Option<(String, PathBuf)>> {
+    for branch in branches.iter().rev() {
+        let (file, id) = run_record(repo, branch)?;
+        let Ok(record) = records::read(&file) else {
+            continue;
+        };
+        if record["outcome"] != "passed" {
+            continue;
+        }
+        let added = record["tip_commit"]
+            .as_str()
+            .is_some_and(|tip| git::has(repo, tip));
+        if added || !git::has_branch(repo, branch) {
+            return Ok(None);
+        }
+        let copy = worktree(&id);
+        let base = record["base_commit"].as_str().unwrap_or_default();
+        git::restore_worktree(repo, &copy, branch, base)?;
+        return Ok(Some((branch.clone(), copy)));
+    }
+    Ok(None)
+}
+
+/// Whether a finished run must not be added by itself: its test failed or could not run.
+/// A small change is not tested, so on top of such a run it waits too.
+fn must_wait(runs: &Path, record: &Value) -> bool {
+    if let Some(passed) = record["app_test"]["passed"].as_bool() {
+        return !passed;
+    }
+    let base = &record["base_commit"];
+    let files = fs::read_dir(runs).into_iter().flatten().flatten();
+    base.is_string()
+        && files
+            .filter_map(|file| records::read(&file.path()).ok())
+            .any(|other| other["tip_commit"] == *base && other["held"] == true)
+}
+
+/// A finished run as the window shows it.
+fn result_view(repo: &Path, record: &Value, lessons: &[String]) -> Result<Value> {
+    let text = |name: &str| record[name].as_str().unwrap_or_default();
+    let earlier = git::earlier(
+        repo,
+        text("branch"),
+        record["base_commit"].as_str(),
+        record["tip_commit"].as_str(),
+    );
+    Ok(json!({
+        "branch": record["branch"],
+        "lessons": lessons,
+        "tried": record["app_test"],
+        "held": record["held"] == true,
+        "diff": earlier.diff,
+        "canPublish": git::has_origin(repo)?,
+        "usage": record["usage"],
+    }))
+}
+
+/// Notes whether a run that just finished waits for the user, and describes it.
+fn finish(path: &Path, done: &Finished) -> Result<Value> {
+    let repo = git::root(path)?;
+    let (file, _) = run_record(path, &done.branch)?;
+    let mut record = records::read(&file)?;
+    record["held"] = json!(must_wait(file.parent().unwrap_or(Path::new("")), &record));
+    records::save(&file, &record)?;
+    result_view(&repo, &record, &done.lessons)
+}
+
+/// The user's answer to a task that is ready.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StepAnswer {
+    approve: bool,
+    /// What should be different, instead of a yes or a no.
+    change: Option<String>,
 }
 
 /// Where a run waiting for approval hears the user's answer.
 #[derive(Default, Clone)]
-struct Answer(Arc<Mutex<Option<mpsc::Sender<bool>>>>);
+struct Answer(Arc<Mutex<Option<mpsc::Sender<Reply>>>>);
 
 /// Shows one task's changes and waits for a yes or no. Stop counts as no.
-fn ask_user(handle: &AppHandle, answer: &Answer, approval: Approval) -> bool {
+fn ask_user(handle: &AppHandle, answer: &Answer, approval: Approval) -> Reply {
     let (sender, receiver) = mpsc::channel();
     if let Ok(mut waiting) = answer.0.lock() {
         *waiting = Some(sender);
@@ -96,18 +180,36 @@ fn ask_user(handle: &AppHandle, answer: &Answer, approval: Approval) -> bool {
     );
     while !process::stopped() {
         match receiver.recv_timeout(Duration::from_millis(200)) {
-            Ok(yes) => return yes,
+            Ok(reply) => return reply,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    false
+    Reply::No
+}
+
+/// Asks about each task, when the user chose to be asked.
+fn approver(handle: &AppHandle, answer: &Answer) -> Result<impl Fn(Approval) -> Reply> {
+    let manual = Settings::load(&memory::data_dir())?.permission == Permission::Manual;
+    let (handle, answer) = (handle.clone(), answer.clone());
+    Ok(move |approval: Approval| {
+        if manual {
+            ask_user(&handle, &answer, approval)
+        } else {
+            Reply::Yes
+        }
+    })
 }
 
 #[tauri::command]
-fn answer_step(answer: State<'_, Answer>, approve: bool) {
+fn answer_step(answer: State<'_, Answer>, reply: StepAnswer) {
+    let reply = match reply.change {
+        Some(wanted) => Reply::Change(wanted),
+        None if reply.approve => Reply::Yes,
+        None => Reply::No,
+    };
     if let Some(sender) = answer.0.lock().ok().and_then(|mut w| w.take()) {
-        let _ = sender.send(approve);
+        let _ = sender.send(reply);
     }
 }
 
@@ -140,7 +242,7 @@ async fn blocking<T: Send + 'static>(
 /// Like `blocking`, with the current run. Refuses while another action is working.
 async fn with_run<T: Send + 'static>(
     app: &App,
-    work: impl FnOnce(&mut Current) -> Result<T> + Send + 'static,
+    work: impl FnOnce(&mut Option<Run>) -> Result<T> + Send + 'static,
 ) -> Result<T, String> {
     let run = app.0.clone();
     blocking(move || {
@@ -158,7 +260,7 @@ async fn with_run<T: Send + 'static>(
 fn with_pipeline<T>(
     handle: &AppHandle,
     project: &Project,
-    from: Option<&Last>,
+    from: Option<&Path>,
     usage: &mut Totals,
     work: impl FnOnce(&Pipeline) -> Result<T>,
 ) -> Result<T> {
@@ -170,6 +272,9 @@ fn with_pipeline<T>(
     let memory = Memory::open(&data, &repo)?;
     let command = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_owned());
     let on_event = |event: Event| {
+        if let Event::Started { branch } = &event {
+            set_working(Some(branch.clone()));
+        }
         let _ = handle.emit("run-event", &event);
     };
     let agents = Agents::load(&data)?;
@@ -177,7 +282,7 @@ fn with_pipeline<T>(
         clis: Clis::connect(&agents, AGENT_TIMEOUT)?,
         agents,
         // A follow-up starts where the last run ended.
-        repo: from.map_or(repo, |last| last.worktree.clone()),
+        repo: from.map_or(repo, Path::to_path_buf),
         data,
         memory: &memory,
         setup_command: command(&project.setup),
@@ -186,6 +291,7 @@ fn with_pipeline<T>(
         usage: (*usage).into(),
     };
     let result = work(&pipeline);
+    set_working(None);
     *usage = pipeline.usage.get();
     result
 }
@@ -202,8 +308,8 @@ async fn plan(
     setup: String,
     history: Vec<Turn>,
     files: Vec<PathBuf>,
-    follow_up: bool,
-) -> Result<Plan, String> {
+    branches: Vec<String>,
+) -> Result<Value, String> {
     with_run(&app, move |current| {
         let project = Project {
             path,
@@ -213,38 +319,34 @@ async fn plan(
             setup,
         };
         remember(&project)?;
-        let before = current.run.take();
-        let from = current
-            .last
-            .clone()
-            .filter(|last| follow_up && last.path == project.path && last.worktree.is_dir());
+        *current = None;
+        let repo = git::prepare(&project.path)?;
+        let from = waiting(&repo, &branches)?;
         let mut usage = Totals::default();
-        let mut context = context::build(&history, &files)?;
-        if let Some(last) = &from {
+        let (texts, images) = context::split(files);
+        let mut context = context::build(&history, &texts)?;
+        if let Some((branch, _)) = &from {
             context += &format!(
-                "The changes of the last run are on branch {} and are not in the user's folder yet.\n\n",
-                last.branch
+                "The changes of the last run are on branch {branch} and are not in the user's folder yet.\n\n"
             );
         }
-        let plan = with_pipeline(&handle, &project, from.as_ref(), &mut usage, |p| {
-            p.plan_with(&goal, &context)
+        let (branch, from) = from.unzip();
+        let plan = with_pipeline(&handle, &project, from.as_deref(), &mut usage, |p| {
+            p.plan_with(&goal, &context, &images)
         })?;
+        let mut view = json!(plan);
+        view["pending"] = json!(branch);
         // An answer leaves nothing to run, unless it is a request to run the project.
         if !plan.tasks.is_empty() || plan.action == "test" {
-            current.run = Some(Run {
+            *current = Some(Run {
                 project,
                 goal,
-                plan: plan.clone(),
-                finished: None,
+                plan,
                 usage,
                 from,
             });
-        } else {
-            // A question after a run leaves that run there to be published.
-            current.run = before
-                .filter(|run| run.finished.is_some() && run.project.path == project.path);
         }
-        Ok(plan)
+        Ok(view)
     })
     .await
 }
@@ -258,51 +360,64 @@ async fn execute(
 ) -> Result<Value, String> {
     let answer = answer.inner().clone();
     with_run(&app, move |current| {
-        let run = current.run.as_mut().context("Plan something first.")?;
-        if run.finished.is_some() {
-            bail!("This plan already ran.");
-        }
-        let manual = Settings::load(&memory::data_dir())?.permission == Permission::Manual;
-        let approve = |approval: Approval| !manual || ask_user(&handle, &answer, approval);
-        let mut done = with_pipeline(
+        // Once it starts, what is left of it is carried on with `resume_run`.
+        let mut run = current
+            .take()
+            .context("Send the message again to plan it.")?;
+        let approve = approver(&handle, &answer)?;
+        let done = with_pipeline(
             &handle,
             &run.project,
-            run.from.as_ref(),
+            run.from.as_deref(),
             &mut run.usage,
             |p| p.execute_with(&run.goal, &run.plan, &approve),
         )?;
-        // A pull request still goes against the branch the first run started from.
-        if let Some(from) = &run.from {
-            done.base_branch.clone_from(&from.base_branch);
-        }
-        current.last = Some(Last {
-            path: run.project.path.clone(),
-            worktree: done.worktree.clone(),
-            branch: done.branch.clone(),
-            base_branch: done.base_branch.clone(),
-        });
-        let view = json!({
-            "branch": done.branch,
-            "worktree": done.worktree,
-            "lessons": done.lessons,
-            "tried": done.tried,
-            "diff": done.diff()?,
-            "canPublish": git::has_origin(&run.project.path)?,
-            "usage": run.usage,
-        });
-        run.finished = Some(done);
-        Ok(view)
+        finish(&run.project.path, &done)
+    })
+    .await
+}
+
+fn saved_project(path: &Path) -> Result<Project> {
+    load_projects()?
+        .into_iter()
+        .find(|p| p.path == path)
+        .context("That project is not in the list.")
+}
+
+/// The user pressed Continue on a run that was stopped, failed or cut off.
+#[tauri::command]
+async fn resume_run(
+    handle: AppHandle,
+    app: State<'_, App>,
+    answer: State<'_, Answer>,
+    path: PathBuf,
+    branch: String,
+) -> Result<Value, String> {
+    let answer = answer.inner().clone();
+    with_run(&app, move |_| {
+        let approve = approver(&handle, &answer)?;
+        let project = saved_project(&path)?;
+        let done = with_pipeline(&handle, &project, None, &mut Totals::default(), |p| {
+            p.resume(&branch, &approve)
+        })?;
+        finish(&path, &done)
     })
     .await
 }
 
 #[tauri::command]
-async fn draft(handle: AppHandle, app: State<'_, App>) -> Result<Draft, String> {
-    with_run(&app, move |current| {
-        let run = current.run.as_mut().context("There is no finished run.")?;
-        let done = run.finished.as_ref().context("The run has not finished.")?;
-        with_pipeline(&handle, &run.project, None, &mut run.usage, |p| {
-            p.draft(&run.goal, done)
+async fn draft(
+    handle: AppHandle,
+    app: State<'_, App>,
+    path: PathBuf,
+    branch: String,
+) -> Result<Draft, String> {
+    with_run(&app, move |_| {
+        let record = records::read(&run_record(&path, &branch)?.0)?;
+        let mut usage = serde_json::from_value(record["usage"].clone()).unwrap_or_default();
+        let goal = record["goal"].as_str().unwrap_or_default();
+        with_pipeline(&handle, &saved_project(&path)?, None, &mut usage, |p| {
+            p.draft(goal, &branch)
         })
     })
     .await
@@ -315,14 +430,13 @@ fn checked_out(repo: &Path) -> Result<String> {
 
 /// The user pressed the button that says it pushes. Nothing here merges.
 #[tauri::command]
-async fn publish_run(app: State<'_, App>, draft: Draft) -> Result<Value, String> {
-    with_run(&app, move |current| {
-        let run = current.run.as_ref().context("There is no finished run.")?;
-        run.finished.as_ref().context("The run has not finished.")?;
-        let repo = git::root(&run.project.path)?;
+async fn publish_run(app: State<'_, App>, path: PathBuf, draft: Draft) -> Result<Value, String> {
+    with_run(&app, move |_| {
+        let repo = git::root(&path)?;
         let (branch, published) = publish::publish(&repo, &checked_out(&repo)?, &draft)?;
         Ok(match published {
             Published::PullRequest(url) => json!({ "branch": branch, "url": url }),
+            Published::Updated(url) => json!({ "branch": branch, "url": url, "updated": true }),
             Published::PushedOnly(why) => json!({ "branch": branch, "pushedOnly": why }),
         })
     })
@@ -332,12 +446,13 @@ async fn publish_run(app: State<'_, App>, draft: Draft) -> Result<Value, String>
 /// Puts a run's changes on the branch the folder has checked out.
 #[tauri::command]
 async fn apply_run(
+    handle: AppHandle,
     app: State<'_, App>,
     path: PathBuf,
     branch: String,
     keep: Option<String>,
 ) -> Result<Vec<String>, String> {
-    with_run(&app, move |current| {
+    with_run(&app, move |_| {
         let keep = match keep.as_deref() {
             Some("mine") => Some(git::Keep::Mine),
             Some("runs") => Some(git::Keep::Runs),
@@ -345,13 +460,13 @@ async fn apply_run(
         };
         let repo = git::root(&path)?;
         // Applied to another branch, it would bring the first one's commits along.
-        let started = current
-            .last
-            .as_ref()
-            .filter(|l| l.branch == branch)
-            .and_then(|l| l.base_branch.clone());
-        if let Some(started) = started {
-            if !git::is_plain(&repo) && git::current_branch(&repo)?.as_ref() != Some(&started) {
+        let (file, id) = run_record(&path, &branch)?;
+        // Runs from before records were kept have none.
+        let mut record = records::read(&file).unwrap_or_default();
+        if let Some(started) = record["base_branch"].as_str() {
+            let here = git::current_branch(&repo)?;
+            let named = !git::is_plain(&repo) && !started.starts_with("planforge/");
+            if named && here.as_deref() != Some(started) {
                 bail!("This run started on {started}. Switch back to it to add the changes.");
             }
         }
@@ -359,11 +474,18 @@ async fn apply_run(
             // Files that clash come back, for the user to choose whose version wins.
             git::Applied::Clash(files) => Ok(files),
             git::Applied::Done(undo) => {
-                // The folder now has it, so the next message starts from the folder.
-                if current.last.as_ref().is_some_and(|l| l.branch == branch) {
-                    current.last = None;
+                if record.is_object() {
+                    record["undo"] = json!(undo);
+                    records::save(&file, &record)?;
                 }
-                current.undo = Some((branch, repo, undo));
+                // The folder now has the work, so its copy only takes up space, unless the
+                // app that is running was started from it.
+                let copy = worktree(&id);
+                let preview = handle.state::<Preview>();
+                let shown = preview.0.lock().unwrap_or_else(PoisonError::into_inner);
+                if copy.is_dir() && shown.as_ref().is_none_or(|(dir, _)| *dir != copy) {
+                    let _ = git::remove_worktree(&repo, &copy, None);
+                }
                 Ok(Vec::new())
             }
         }
@@ -373,16 +495,18 @@ async fn apply_run(
 
 /// The user pressed Undo: takes the run just applied back out of their branch.
 #[tauri::command]
-async fn undo_run(app: State<'_, App>, branch: String) -> Result<(), String> {
-    with_run(&app, move |current| {
-        let (_, repo, undo) = current
-            .undo
-            .as_ref()
-            .filter(|(applied, ..)| *applied == branch)
-            .context("Only the last added run can be undone.")?;
-        git::undo(repo, undo)?;
-        current.undo = None;
-        Ok(())
+async fn undo_run(app: State<'_, App>, path: PathBuf, branch: String) -> Result<(), String> {
+    with_run(&app, move |_| {
+        let repo = git::root(&path)?;
+        let (file, id) = run_record(&path, &branch)?;
+        let mut record = records::read(&file)?;
+        let undo: git::Undo = serde_json::from_value(record["undo"].take())
+            .context("This run is not in your folder.")?;
+        git::undo(&repo, &undo)?;
+        records::save(&file, &record)?;
+        // The next message can build on it again.
+        let base = record["base_commit"].as_str().unwrap_or_default();
+        git::restore_worktree(&repo, &worktree(&id), &branch, base)
     })
     .await
 }
@@ -428,8 +552,7 @@ fn load_projects() -> Result<Vec<Project>> {
 
 fn save_projects(projects: &[Project]) -> Result<()> {
     fs::create_dir_all(memory::data_dir())?;
-    fs::write(projects_file(), serde_json::to_string_pretty(projects)?)?;
-    Ok(())
+    records::write(&projects_file(), &serde_json::to_string_pretty(projects)?)
 }
 
 /// Adds the project, or updates its commands.
@@ -462,8 +585,10 @@ fn history(repo: &Path) -> Result<Vec<Value>> {
     Ok(paths
         .iter()
         .rev()
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
         .take(30)
-        .filter_map(|path| serde_json::from_str(&fs::read_to_string(path).ok()?).ok())
+        .filter_map(|path| records::read(path).ok())
+        .map(settled)
         .collect())
 }
 
@@ -603,29 +728,32 @@ async fn rename_project(path: PathBuf, name: String) -> Result<(), String> {
 
 /// The record of the run on `branch`, and its worktree's name.
 fn run_record(path: &Path, branch: &str) -> Result<(PathBuf, String)> {
-    let id = branch
-        .strip_prefix("planforge/")
-        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
-        .context("That is not an XForge run.")?;
-    let runs = Memory::open(&memory::data_dir(), &git::root(path)?)?
-        .dir
-        .join("runs");
-    Ok((runs.join(format!("{id}.json")), id.to_owned()))
+    let memory = Memory::open(&memory::data_dir(), &git::root(path)?)?;
+    records::file(&memory.dir, branch)
 }
 
-/// What an earlier run changed, and whether the branch checked out now has it.
+/// An earlier run: what it was asked, how it ended and what can be done with it now.
 #[tauri::command]
-async fn run_diff(path: PathBuf, branch: String) -> Result<Value, String> {
+async fn open_run(path: PathBuf, branch: String) -> Result<Value, String> {
     blocking(move || {
-        let (record, _) = run_record(&path, &branch)?;
-        let run: Value = serde_json::from_str(&fs::read_to_string(record)?)?;
-        let earlier = git::earlier(
-            &git::root(&path)?,
-            &branch,
-            run["base_commit"].as_str(),
-            run["tip_commit"].as_str(),
-        );
-        Ok(json!({ "diff": earlier.diff, "added": earlier.added, "kept": earlier.kept }))
+        let repo = git::root(&path)?;
+        let (file, id) = run_record(&path, &branch)?;
+        let record = settled(records::read(&file)?);
+        let result = result_view(&repo, &record, &[])?;
+        let tip = record["tip_commit"].as_str();
+        let undo = serde_json::from_value::<git::Undo>(record["undo"].clone());
+        Ok(json!({
+            "goal": record["goal"],
+            "plan": record["plan"],
+            "outcome": record["outcome"],
+            "error": record["error"],
+            "diff": result["diff"],
+            "added": tip.is_some_and(|tip| git::has(&repo, tip)),
+            "kept": git::has_branch(&repo, &branch),
+            "undoable": undo.is_ok_and(|undo| git::can_undo(&repo, &undo)),
+            "resumable": record["outcome"] != "running" && can_resume(&record, &worktree(&id)),
+            "result": result,
+        }))
     })
     .await
 }
@@ -650,34 +778,30 @@ async fn notify(handle: AppHandle, title: String, body: String) -> Result<(), St
 async fn rename_run(path: PathBuf, branch: String, title: String) -> Result<(), String> {
     blocking(move || {
         let (record, _) = run_record(&path, &branch)?;
-        let mut run: Value = serde_json::from_str(&fs::read_to_string(&record)?)?;
+        let mut run = records::read(&record)?;
         run["title"] = json!(title.trim());
-        fs::write(&record, serde_json::to_string_pretty(&run)?)?;
-        Ok(())
+        records::save(&record, &run)
     })
     .await
 }
 
 /// Removes a run's record and its copy of the files. Its branch stays, so work that was
 /// never applied is not lost.
-fn forget_run(current: &mut Current, path: &Path, branch: &str) -> Result<()> {
+fn forget_run(path: &Path, branch: &str) -> Result<()> {
     let (record, id) = run_record(path, branch)?;
-    let worktree = memory::data_dir().join("worktrees").join(id);
+    let worktree = worktree(&id);
     if worktree.is_dir() {
         git::remove_worktree(&git::root(path)?, &worktree, None)?;
     }
     if record.is_file() {
         fs::remove_file(record)?;
     }
-    if current.last.as_ref().is_some_and(|l| l.branch == branch) {
-        current.last = None;
-    }
     Ok(())
 }
 
 #[tauri::command]
 async fn delete_run(app: State<'_, App>, path: PathBuf, branch: String) -> Result<(), String> {
-    with_run(&app, move |current| forget_run(current, &path, &branch)).await
+    with_run(&app, move |_| forget_run(&path, &branch)).await
 }
 
 /// Keeps a conversation, so its next message continues it even after closing the app.
@@ -693,9 +817,9 @@ async fn rename_chat(path: PathBuf, id: String, title: String) -> Result<(), Str
 
 #[tauri::command]
 async fn delete_chat(app: State<'_, App>, path: PathBuf, id: String) -> Result<(), String> {
-    with_run(&app, move |current| {
+    with_run(&app, move |_| {
         for branch in chats::delete(&path, &id)? {
-            forget_run(current, &path, &branch)?;
+            forget_run(&path, &branch)?;
         }
         Ok(())
     })
@@ -715,11 +839,11 @@ async fn add_remote(app: State<'_, App>, path: PathBuf, url: String) -> Result<(
 #[tauri::command]
 async fn test_project(handle: AppHandle, app: State<'_, App>) -> Result<Value, String> {
     with_run(&app, move |current| {
-        let run = current.run.as_mut().context("Ask again first.")?;
+        let run = current.as_mut().context("Ask again first.")?;
         let tried = with_pipeline(
             &handle,
             &run.project,
-            run.from.as_ref(),
+            run.from.as_deref(),
             &mut run.usage,
             |p| p.check_app(&run.goal),
         )?;
@@ -730,11 +854,9 @@ async fn test_project(handle: AppHandle, app: State<'_, App>) -> Result<Value, S
 
 /// The user chose Push: the branch they are on goes to `origin`, with no pull request.
 #[tauri::command]
-async fn push_run(app: State<'_, App>) -> Result<(), String> {
-    with_run(&app, move |current| {
-        let run = current.run.as_ref().context("There is no finished run.")?;
-        run.finished.as_ref().context("There is no finished run.")?;
-        let repo = git::root(&run.project.path)?;
+async fn push_run(app: State<'_, App>, path: PathBuf) -> Result<(), String> {
+    with_run(&app, move |_| {
+        let repo = git::root(&path)?;
         publish::push(&repo, &checked_out(&repo)?)
     })
     .await
@@ -815,15 +937,19 @@ async fn set_rounds(rounds: u32) -> Result<(), String> {
     blocking(move || settings_change(|s| s.rounds = Some(rounds)).map(drop)).await
 }
 
-/// The project that was started and is still running.
+/// The project that was started and is still running, and the folder it runs in.
 #[derive(Default)]
-struct Preview(Mutex<Option<run::Running>>);
+struct Preview(Mutex<Option<(PathBuf, run::Running)>>);
 
 /// Starts the project so the window can show it. A run that is not applied yet is
 /// started from its own copy, so it can be seen first.
 #[tauri::command]
-async fn run_app(handle: AppHandle, path: PathBuf, command: String) -> Result<Value, String> {
-    let app = handle.state::<App>().0.clone();
+async fn run_app(
+    handle: AppHandle,
+    path: PathBuf,
+    command: String,
+    branches: Vec<String>,
+) -> Result<Value, String> {
     blocking(move || {
         let mut projects = load_projects()?;
         let project = projects
@@ -832,23 +958,20 @@ async fn run_app(handle: AppHandle, path: PathBuf, command: String) -> Result<Va
             .context("That project is not in the list.")?;
         project.run = Some(command.trim().to_owned());
         save_projects(&projects)?;
-        // A step that is working holds the lock, and then the folder itself is run.
-        let copy = app.try_lock().ok().and_then(|current| {
-            let last = current.last.as_ref()?;
-            (last.path == path && last.worktree.is_dir()).then(|| last.worktree.clone())
-        });
+        let copy = waiting(&git::root(&path)?, &branches)?.map(|(_, copy)| copy);
         let dir = copy.clone().unwrap_or(path);
         let launch = run::detect(&dir, &command)?;
         let preview = handle.state::<Preview>();
         let mut running = preview.0.lock().unwrap_or_else(PoisonError::into_inner);
         *running = None;
         let output = handle.clone();
-        *running = Some(run::start(&dir, &launch, move |said| {
+        let started = run::start(&dir, &launch, move |said| {
             let _ = match said {
                 run::Said::Line(line) => output.emit("app-line", line),
                 run::Said::Url(url) => output.emit("app-url", url),
             };
-        })?);
+        })?;
+        *running = Some((dir, started));
         Ok(json!({
             "command": match launch {
                 run::Launch::Command(command) => Some(command),
@@ -1045,7 +1168,8 @@ fn main() {
             data_folder,
             project_info,
             open_folder,
-            run_diff,
+            open_run,
+            resume_run,
             notify,
             stop,
             remove_project,

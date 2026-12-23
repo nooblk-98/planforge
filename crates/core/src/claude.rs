@@ -191,6 +191,10 @@ impl Claude {
             // So Claude can read the other files a skill refers to.
             cmd.arg("--add-dir").arg(skills.skills_dir());
         }
+        if let Some(folder) = agent.images.first().and_then(|image| image.parent()) {
+            // They are copies in a folder of their own.
+            cmd.arg("--add-dir").arg(folder);
+        }
         usage.calls += 1;
         let mut activity = Activity::new(dir);
         let out = process::watch(cmd, prompt, self.timeout, &mut |line| {

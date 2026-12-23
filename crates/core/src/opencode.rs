@@ -115,6 +115,9 @@ impl OpenCode {
         if let Some(effort) = &agent.effort {
             cmd.args(["--variant", effort]);
         }
+        for image in &agent.images {
+            cmd.arg("--file").arg(image);
+        }
         usage.calls += 1;
         let mut activity = Activity::new(dir);
         let out = process::watch(cmd, prompt, self.timeout, &mut |line| {

@@ -80,7 +80,7 @@ impl Memory {
             added.push(requirement);
         }
         if !added.is_empty() {
-            fs::write(path, text)?;
+            crate::records::write(&path, &text)?;
         }
         Ok(added)
     }
@@ -93,7 +93,7 @@ impl Memory {
             .filter(|l| *l != line)
             .map(|l| format!("{l}\n"))
             .collect();
-        Ok(fs::write(path, kept)?)
+        crate::records::write(&path, &kept)
     }
 
     /// Call only with lessons the user approved. Bad memory repeats a mistake forever.

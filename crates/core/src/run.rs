@@ -61,15 +61,15 @@ fn package_script(dir: &Path) -> Option<String> {
 pub struct Running {
     /// The address it serves, once it is known.
     pub url: Option<String>,
-    child: Option<Child>,
+    child: Option<(Child, process::Group)>,
     stop: Arc<AtomicBool>,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(child) = &mut self.child {
-            process::kill_tree(child);
+        if let Some((mut child, group)) = self.child.take() {
+            group.end(&mut child);
         }
     }
 }
@@ -108,6 +108,7 @@ fn spawn(dir: &Path, command: &str, say: impl Fn(Said) + Send + Sync + 'static) 
     let mut child = cmd
         .spawn()
         .with_context(|| format!("could not start `{command}`"))?;
+    let group = process::Group::of(&child);
     let say = Arc::new(say);
     let found = Arc::new(AtomicBool::new(false));
     let pipes: [Option<Box<dyn Read + Send>>; 2] = [
@@ -137,7 +138,7 @@ fn spawn(dir: &Path, command: &str, say: impl Fn(Said) + Send + Sync + 'static) 
     }
     Ok(Running {
         url: None,
-        child: Some(child),
+        child: Some((child, group)),
         stop: Arc::default(),
     })
 }
