@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.1
+- Fixed: after Stop, the chats, the branch switcher and OpenCode's usage disappeared until the next message.
+- A run whose test failed or could not run is no longer added to your branch by itself. The chat says why, and you can
+  still add it from the right panel. The command line asks first.
+
 ## 0.15.0
 - OpenCode Go's session, week and month usage in the Usage panel. Press "Show Go plan limits" once: PlanForge then
   reads your Go key from OpenCode's file and sends it only to opencode.ai. You can turn it off there too.
