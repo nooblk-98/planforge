@@ -20,7 +20,8 @@ export type Line = { stage: StageName; text: string };
 /** How many lines are kept, so a long run does not slow the window down. */
 const KEPT = 500;
 
-export type State = "waiting" | "running" | "done" | "failed";
+/** `asking` is a stage that stopped until the user answers; its clock stands still. */
+export type State = "waiting" | "running" | "asking" | "done" | "failed";
 export type Step = { state: State; detail: string; since: number; spent: number; log: string[] };
 export type Steps = Record<StageName, Step>;
 
@@ -35,11 +36,19 @@ function moveTo(step: Step, state: State, now: number): Step {
   return { ...step, state, spent, since: now };
 }
 
+const active = (step: Step) => step.state === "running" || step.state === "asking";
+
+/** The run waits for the user to approve what was reviewed. */
+export function ask(steps: Steps, now = Date.now()): Steps {
+  const name = STAGES.find((stage) => steps[stage].state === "running");
+  return name ? { ...steps, [name]: moveTo(steps[name], "asking", now) } : steps;
+}
+
 /** Marks whatever is still running as done or failed, when a command returns. */
 export function settle(steps: Steps, ok: boolean, now = Date.now()): Steps {
   const next = { ...steps };
   for (const name of STAGES) {
-    if (next[name].state === "running") next[name] = moveTo(next[name], ok ? "done" : "failed", now);
+    if (active(next[name])) next[name] = moveTo(next[name], ok ? "done" : "failed", now);
   }
   return next;
 }
@@ -71,7 +80,7 @@ export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.n
     next[name] = { ...step, detail, log: [...step.log, line] };
   };
   const finish = (name: StageName, state: State) => {
-    if (next[name].state === "running") next[name] = moveTo(next[name], state, now);
+    if (active(next[name])) next[name] = moveTo(next[name], state, now);
   };
   const of = (task: number) => `task ${task}/${tasks}`;
 

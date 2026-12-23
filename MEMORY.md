@@ -59,6 +59,11 @@ the code on the owner's OpenCode subscription. Each project has its own memory. 
   script, shown in an iframe preview. Planner action `run` starts it; `test` has an agent check it.
 - A conversation is one saved chat (`<memory>/chats/`); only New starts another (owner, 2026-12-22). Usage in the
   right panel starts folded.
+- Better components and layout, queued messages and notifications (owner, 2026-12-23, "Do all"). The queue lives in the
+  window (`App.tsx`, `goesOn` in `session.ts`) and only ever follows the chat on screen. Notifications are Windows
+  toasts (`process::notify`); a debug build shows them under PowerShell's name.
+- Run records keep `base_commit` and `tip_commit`, because adding a run deletes its branch. An earlier run's changes
+  are read back from them (`git::earlier`). Older records have neither.
 - OpenCode Go usage reads the Go key from OpenCode's `auth.json`, only after the user turns it on. Not yet tried
   with a real key; the endpoint address is taken from OpenCode's docs and T3 Code, so both are tried.
 

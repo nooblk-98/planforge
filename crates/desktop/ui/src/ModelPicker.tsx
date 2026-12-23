@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useModels } from "./agents";
 import { api, CLI_NAMES, type Cli, type Stage, type Status } from "./api";
 import { Button, cn, Dot, Spinner } from "./ui";
+import { modelName } from "./util";
 
 type Props = {
   stage: Stage;
@@ -80,16 +81,16 @@ export function ModelPicker({ stage, statuses, onStages, onError, label, variant
     >
       <Popover.Trigger
         render={
-          <Button variant={variant} size="sm" className={label ? "max-w-36 gap-1 px-1.5" : "max-w-56"}>
+          <Button variant={variant} size="sm" className="max-w-72 gap-1.5" title={stage.model ?? undefined}>
             {label && <span className="text-foreground">{label}</span>}
             <span className="truncate font-normal">
-              {stage.model ?? (label === CLI_NAMES[stage.cli] ? "default model" : CLI_NAMES[stage.cli])}
+              {stage.model ? modelName(stage.model) : (label === CLI_NAMES[stage.cli] ? "default model" : CLI_NAMES[stage.cli])}
             </span>
             {stage.effort && <span className="font-normal text-muted-foreground">{stage.effort}</span>}
             {stage.skills.length > 0 && label && (
               <span className="rounded-full bg-accent px-1.5 text-[10px]">{stage.skills.length}</span>
             )}
-            {!label && <ChevronDown />}
+            <ChevronDown className="size-3! text-muted-foreground" />
           </Button>
         }
       />

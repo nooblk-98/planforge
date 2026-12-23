@@ -1,53 +1,70 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { FolderOpen, Plus, Search as Icon, Settings } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-import type { PastRun, Project } from "./api";
+import { FolderOpen, MessageSquare, Plus, Search as Icon, Settings } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Chat, PastRun, Project } from "./api";
 import { cn, Dot } from "./ui";
-import { projectName, titleOf } from "./util";
+import { chatTitle, looseRuns, projectName, titleOf } from "./util";
 
-type Entry = { key: string; icon: ReactNode; title: string; hint: string; run: () => void };
+/** `more` is searched but not shown. */
+type Entry = { key: string; icon: ReactNode; title: string; hint: string; more?: string; run: () => void };
 
 type Props = {
   open: boolean;
   projects: Project[];
   onClose: () => void;
+  onChat: (path: string, chat: Chat) => void;
   onRun: (path: string, run: PastRun) => void;
   onProject: (path: string) => void;
   onNew: () => void;
   onSettings: () => void;
 };
 
-/** A command palette over actions, projects and past runs. */
+/** A command palette over actions, projects and chats. */
 export function Search(props: Props) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  const picked = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     setQuery("");
     setIndex(0);
   }, [props.open]);
 
   const entries: Entry[] = [
-    { key: "new", icon: <Plus />, title: "New run", hint: "Action", run: props.onNew },
+    { key: "new", icon: <Plus />, title: "New chat", hint: "Action", run: props.onNew },
     { key: "settings", icon: <Settings />, title: "Settings", hint: "Action", run: props.onSettings },
     ...props.projects.map((p) => ({
       key: p.path,
       icon: <FolderOpen />,
       title: projectName(p),
-      hint: p.path,
+      hint: "Project",
       run: () => props.onProject(p.path),
     })),
-    ...props.projects.flatMap((p) =>
-      p.runs.map((run) => ({
-        key: run.branch,
-        icon: <Dot tone={run.outcome === "passed" ? "success" : "error"} />,
-        title: titleOf(run.goal),
+    ...props.projects.flatMap((p) => [
+      ...p.chats.map((chat) => ({
+        key: `${p.path} ${chat.id}`,
+        icon: <MessageSquare />,
+        title: chatTitle(chat),
         hint: projectName(p),
+        more: chat.turns.map((t) => t.message).join("\n"),
+        run: () => props.onChat(p.path, chat),
+      })),
+      ...looseRuns(p).map((run) => ({
+        key: `${p.path} ${run.branch}`,
+        icon: <Dot tone={run.outcome === "passed" ? "success" : "error"} />,
+        title: run.title || titleOf(run.goal),
+        hint: projectName(p),
+        more: run.goal,
         run: () => props.onRun(p.path, run),
       })),
-    ),
+    ]),
   ];
   const needle = query.trim().toLowerCase();
-  const found = entries.filter((e) => `${e.title} ${e.hint}`.toLowerCase().includes(needle)).slice(0, 30);
+  // What shows the words in its name comes before what only has them inside.
+  const named = entries.filter((e) => `${e.title} ${e.hint}`.toLowerCase().includes(needle));
+  const inside = entries.filter((e) => !named.includes(e) && e.more?.toLowerCase().includes(needle));
+  const found = [...named, ...inside].slice(0, 30);
+
+  useEffect(() => picked.current?.scrollIntoView({ block: "nearest" }), [index]);
 
   const pick = (entry?: Entry) => {
     if (!entry) return;
@@ -65,7 +82,7 @@ export function Search(props: Props) {
             <input
               autoFocus
               value={query}
-              placeholder="Search runs, projects and actions"
+              placeholder="Search chats, projects and actions"
               onChange={(e) => {
                 setQuery(e.target.value);
                 setIndex(0);
@@ -84,6 +101,7 @@ export function Search(props: Props) {
             {found.map((entry, i) => (
               <button
                 key={entry.key}
+                ref={i === index ? picked : undefined}
                 type="button"
                 onMouseMove={() => setIndex(i)}
                 onClick={() => pick(entry)}

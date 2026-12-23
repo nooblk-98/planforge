@@ -1,10 +1,11 @@
 import { Popover } from "@base-ui/react/popover";
-import { ArrowRight, Check, ChevronDown, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import { api, type Presets, type Stage, type Status, type Cli, CLI_NAMES } from "./api";
 import { ModelPicker } from "./ModelPicker";
 import { TITLES } from "./steps";
 import { Button, cn, Input } from "./ui";
+import { modelName } from "./util";
 
 type Props = {
   stages: Stage[];
@@ -17,11 +18,15 @@ type Props = {
 const POPUP = "rounded-xl border bg-popover shadow-xl outline-none";
 
 const summary = (stage: Stage) =>
-  [CLI_NAMES[stage.cli], stage.model ?? "default model", stage.effort].filter(Boolean).join(" · ");
+  [CLI_NAMES[stage.cli], stage.model ? modelName(stage.model) : "default model", stage.effort].filter(Boolean).join(" · ");
+
+// Kept while the app is open, so another chat does not flash an empty name.
+let known: Presets = { saved: [], builtIn: [], active: null };
 
 /** The composer's stage choices: a preset, the pipeline, and each stage's settings behind Edit. */
 export function PresetBar({ stages, statuses, onStages, onError, onSkills }: Props) {
-  const [presets, setPresets] = useState<Presets>({ saved: [], builtIn: [], active: null });
+  const [presets, setPresets] = useState<Presets>(known);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
@@ -30,6 +35,7 @@ export function PresetBar({ stages, statuses, onStages, onError, onSkills }: Pro
   useEffect(() => {
     api.presets().then(setPresets, (e) => onError(String(e)));
   }, [stages]);
+  useEffect(() => void (known = presets), [presets]);
 
   const run = async (work: () => Promise<void>) => {
     try {
@@ -57,21 +63,26 @@ export function PresetBar({ stages, statuses, onStages, onError, onSkills }: Pro
         <button
           type="button"
           title={`Delete ${preset}`}
-          className="grid size-8 place-items-center text-muted-foreground hover:text-error"
-          onClick={() => void run(async () => setPresets(await api.deletePreset(preset)))}
+          className={cn("grid h-8 min-w-8 place-items-center px-1.5 text-xs font-medium", deleting === preset ? "text-error" : "text-muted-foreground hover:text-error")}
+          onBlur={() => setDeleting(null)}
+          onClick={() => {
+            if (deleting !== preset) return setDeleting(preset);
+            setDeleting(null);
+            void run(async () => setPresets(await api.deletePreset(preset)));
+          }}
         >
-          <Trash2 className="size-3.5" />
+          {deleting === preset ? "Delete?" : <Trash2 className="size-3.5" />}
         </button>
       )}
     </div>
   );
 
   return (
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+    <div className="flex min-w-0 flex-1 items-center gap-1">
       <Popover.Root open={choosing} onOpenChange={setChoosing}>
-        <Popover.Trigger render={<Button size="sm" className="rounded-full" />}>
-          <span>Preset:</span>
-          <span className="max-w-32 truncate font-normal">{presets.active ?? "Custom"}</span>
+        <Popover.Trigger render={<Button variant="muted" size="sm" title="Which agents and models do the work" />}>
+          <SlidersHorizontal />
+          <span className="max-w-32 truncate">{presets.active ?? "Custom"}</span>
           <ChevronDown className="size-3!" />
         </Popover.Trigger>
         <Popover.Portal>
@@ -105,10 +116,10 @@ export function PresetBar({ stages, statuses, onStages, onError, onSkills }: Pro
       </Popover.Root>
 
       <Popover.Root open={editing} onOpenChange={setEditing}>
-        <div className="flex min-w-0 flex-wrap items-center text-xs text-muted-foreground">
+        <div className="hidden min-w-0 items-center text-xs text-muted-foreground @xl:flex">
           {stages.map((stage, i) => (
             <Fragment key={stage.stage}>
-              {i > 0 && <ArrowRight className="size-3 shrink-0 opacity-50" />}
+              {i > 0 && <ChevronRight className="size-3 shrink-0 opacity-40" />}
               <button
                 type="button"
                 title={summary(stage)}
@@ -120,10 +131,10 @@ export function PresetBar({ stages, statuses, onStages, onError, onSkills }: Pro
             </Fragment>
           ))}
         </div>
-        <Popover.Trigger render={<Button size="sm" className="rounded-full" />}>Edit</Popover.Trigger>
+        <Popover.Trigger render={<Button variant="muted" size="sm" title="Choose each step's agent and model" />}>Edit</Popover.Trigger>
         <Popover.Portal>
           <Popover.Positioner side="top" align="end" sideOffset={6} className="z-40">
-            <Popover.Popup className={cn(POPUP, "max-h-[70vh] w-[26rem] overflow-y-auto p-2")}>
+            <Popover.Popup className={cn(POPUP, "max-h-[70vh] w-[27rem] overflow-y-auto p-2")}>
               {stages.map((stage) => (
                 <div key={stage.stage} className="border-b py-1.5 last:border-b-0">
                   <div className="flex items-center gap-2">
@@ -137,9 +148,9 @@ export function PresetBar({ stages, statuses, onStages, onError, onSkills }: Pro
                       label={CLI_NAMES[stage.cli]}
                     />
                   </div>
-                  <p className="m-0 mt-0.5 truncate pl-18 text-xs text-muted-foreground">
-                    {stage.skills.length ? `Skills: ${stage.skills.join(", ")}` : "No skills installed"}
-                  </p>
+                  {stage.skills.length > 0 && (
+                    <p className="m-0 mt-0.5 truncate pl-18 text-xs text-muted-foreground">Skills: {stage.skills.join(", ")}</p>
+                  )}
                 </div>
               ))}
               <div className="flex items-center justify-between px-1 pt-1.5 text-xs text-muted-foreground">

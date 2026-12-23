@@ -66,10 +66,21 @@
   --message: color-mix(in srgb, var(--color-neutral-950) 92%, #fff);
 }
 
+.tok-comment { color: var(--muted-foreground); font-style: italic; }
+.tok-string { color: var(--color-emerald-700); }
+.tok-number { color: var(--color-amber-700); }
+.tok-keyword { color: var(--color-violet-700); }
+.dark .tok-string { color: var(--color-emerald-300); }
+.dark .tok-number { color: var(--color-amber-300); }
+.dark .tok-keyword { color: var(--color-violet-300); }
+
 @layer base {
   * { border-color: var(--border); }
   body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-sans); font-size: 14px; -webkit-font-smoothing: antialiased; }
+  code, pre, .font-mono { font-variant-ligatures: none; }
   button:not(:disabled) { cursor: pointer; }
+  :focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: 1px; }
+  @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; } }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-thumb { background: var(--input); border-radius: 99px; }
 }

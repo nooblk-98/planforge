@@ -10,6 +10,7 @@ const VARIANTS = {
   outline: "border-input bg-popover shadow-xs hover:bg-accent",
   ghost: "border-transparent hover:bg-accent",
   muted: "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
+  danger: "bg-red-600 border-red-600 text-white shadow-xs hover:opacity-90",
 };
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -22,7 +23,7 @@ export function Button({ variant = "outline", size = "md", className, ...props }
     <button
       type="button"
       className={cn(
-        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border font-medium whitespace-nowrap transition active:scale-[0.97] disabled:pointer-events-none disabled:opacity-60 [&_svg]:size-4 [&_svg]:shrink-0",
+        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border font-medium whitespace-nowrap transition active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
         size === "sm" && "h-7 px-2 text-xs",
         size === "md" && "h-8 px-3 text-sm",
         size === "icon" && "size-8",
@@ -57,6 +58,7 @@ export function Segmented<T extends string>(props: {
         <button
           key={o.value}
           type="button"
+          aria-pressed={props.value === o.value}
           onClick={() => props.onChange(o.value)}
           className={cn(
             "flex h-6 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium [&_svg]:size-3.5",
@@ -85,6 +87,23 @@ export const Dot = ({ tone }: { tone: "success" | "error" | "warning" | "running
       tone === "idle" && "bg-muted-foreground/50",
     )}
   />
+);
+
+const TONES = {
+  success: "bg-success/10 text-emerald-700 dark:text-emerald-400",
+  error: "bg-error/10 text-red-700 dark:text-red-400",
+  warning: "bg-warning/15 text-amber-700 dark:text-amber-400",
+  running: "bg-primary/10 text-primary dark:text-blue-400",
+  idle: "bg-accent text-muted-foreground",
+};
+export type Tone = keyof typeof TONES;
+
+/** A word or two on how something stands. */
+export const Badge = ({ tone, children }: { tone: Tone; children: ReactNode }) => (
+  <span className={cn("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap", TONES[tone])}>
+    {tone === "running" ? <Spinner className="size-3" /> : <Dot tone={tone} />}
+    {children}
+  </span>
 );
 
 export function Dialog(props: {

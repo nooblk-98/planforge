@@ -28,7 +28,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType};
 
 const AGENT_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
@@ -213,7 +213,7 @@ async fn plan(
             setup,
         };
         remember(&project)?;
-        current.run = None;
+        let before = current.run.take();
         let from = current
             .last
             .clone()
@@ -239,6 +239,10 @@ async fn plan(
                 usage,
                 from,
             });
+        } else {
+            // A question after a run leaves that run there to be published.
+            current.run = before
+                .filter(|run| run.finished.is_some() && run.project.path == project.path);
         }
         Ok(plan)
     })
@@ -607,6 +611,39 @@ fn run_record(path: &Path, branch: &str) -> Result<(PathBuf, String)> {
         .dir
         .join("runs");
     Ok((runs.join(format!("{id}.json")), id.to_owned()))
+}
+
+/// What an earlier run changed, and whether the branch checked out now has it.
+#[tauri::command]
+async fn run_diff(path: PathBuf, branch: String) -> Result<Value, String> {
+    blocking(move || {
+        let (record, _) = run_record(&path, &branch)?;
+        let run: Value = serde_json::from_str(&fs::read_to_string(record)?)?;
+        let earlier = git::earlier(
+            &git::root(&path)?,
+            &branch,
+            run["base_commit"].as_str(),
+            run["tip_commit"].as_str(),
+        );
+        Ok(json!({ "diff": earlier.diff, "added": earlier.added, "kept": earlier.kept }))
+    })
+    .await
+}
+
+/// Tells the user, who is in another window, that a run needs them or has ended.
+#[tauri::command]
+async fn notify(handle: AppHandle, title: String, body: String) -> Result<(), String> {
+    blocking(move || {
+        let Some(window) = handle.get_webview_window("main") else {
+            return Ok(());
+        };
+        let _ = window.request_user_attention(Some(UserAttentionType::Informational));
+        process::notify(&title, &body, move || {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1008,6 +1045,8 @@ fn main() {
             data_folder,
             project_info,
             open_folder,
+            run_diff,
+            notify,
             stop,
             remove_project,
             stages,

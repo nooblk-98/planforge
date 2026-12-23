@@ -256,6 +256,7 @@ impl Pipeline<'_> {
         let mut record = json!({
             "goal": goal,
             "branch": branch,
+            "base_commit": base_commit,
             "plan": plan,
             "clis": {
                 "plan": self.agents.plan.cli,
@@ -312,6 +313,8 @@ impl Pipeline<'_> {
         };
 
         record["outcome"] = json!(if result.is_ok() { "passed" } else { "failed" });
+        // Adding the run to the user's branch removes its own, so the commit is kept by name.
+        record["tip_commit"] = json!(git::head(&worktree).ok());
         record["error"] = json!(result.as_ref().err().map(|e| format!("{e:#}")));
         record["seconds"] = json!(started.elapsed().as_secs());
         record["tasks"] = json!(tasks);

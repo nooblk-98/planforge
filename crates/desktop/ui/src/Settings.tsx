@@ -6,10 +6,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { CLIS } from "./agents";
 import { api, CLI_NAMES, type Cli, type Project, type Stage, type StageName, type Status } from "./api";
 import { ModelPicker } from "./ModelPicker";
+import { Markdown } from "./Markdown";
 import { STAGES, TITLES } from "./steps";
 import { Button, cn, Dot, Input, Segmented, Spinner } from "./ui";
 import type { Updater } from "./update";
-import { projectName, type Theme } from "./util";
+import { notifies, projectName, type Theme } from "./util";
 
 export const SECTIONS = [
   { id: "general", label: "General", icon: <Monitor /> },
@@ -98,6 +99,7 @@ type Props = {
 export function Settings(props: Props) {
   const { section, stages, statuses, updater } = props;
   const [data, setData] = useState("");
+  const [notify, setNotify] = useState(notifies);
   useEffect(() => {
     api.dataFolder().then(setData, () => {});
   }, []);
@@ -117,9 +119,26 @@ export function Settings(props: Props) {
               ]}
             />
           </Row>
+          <Row title="Notifications" detail="Windows tells you when a run needs you or ends while you are in another window.">
+            <Segmented
+              value={notify ? "on" : "off"}
+              onChange={(value) => {
+                localStorage.setItem("notify", value);
+                setNotify(value === "on");
+              }}
+              options={[
+                { value: "on", label: "On" },
+                { value: "off", label: "Off" },
+              ]}
+            />
+          </Row>
           <Rounds onError={props.onError} />
-          <Row title="Data folder" detail={data} />
-          <Row title="Shortcuts" detail="Ctrl N new run · Ctrl K search · Ctrl , settings · Esc back" />
+          <Row title="Data folder" detail={data}>
+            <Button size="sm" onClick={() => void api.openFolder(data).catch((e) => props.onError(String(e)))}>
+              <FolderOpen /> Open
+            </Button>
+          </Row>
+          <Row title="Shortcuts" detail="Ctrl N new chat · Ctrl K search · Ctrl B sidebar · Ctrl J right panel · Ctrl , settings · Esc back" />
         </Group>
       )}
 
@@ -184,7 +203,7 @@ export function Settings(props: Props) {
         </Group>
       )}
 
-      {section === "memory" && <MemorySection projects={props.projects} />}
+      {section === "memory" && <MemorySection projects={props.projects} onError={props.onError} />}
 
       {section === "about" && (
         <Group title="About">
@@ -360,7 +379,7 @@ function ProjectRow({ project, onRefresh, onError }: { project: Project; onRefre
   );
 }
 
-function MemorySection({ projects }: { projects: Project[] }) {
+function MemorySection({ projects, onError }: { projects: Project[]; onError: (e: string) => void }) {
   const [memories, setMemories] = useState<Record<string, { folder: string; text: string }>>({});
   useEffect(() => {
     for (const p of projects) {
@@ -373,12 +392,28 @@ function MemorySection({ projects }: { projects: Project[] }) {
   return (
     <>
       {projects.map((p) => (
-        <Group key={p.path} title={projectName(p)}>
-          <div className="p-4">
-            <pre className="m-0 font-sans text-sm whitespace-pre-wrap">
-              {memories[p.path]?.text.trim() || "Nothing remembered yet."}
-            </pre>
-            <p className="mt-3 mb-0 text-xs break-all text-muted-foreground">Edit the files in {memories[p.path]?.folder}</p>
+        <Group
+          key={p.path}
+          title={projectName(p)}
+          action={
+            memories[p.path] && (
+              <Button
+                variant="muted"
+                size="sm"
+                title="The files can be edited there"
+                onClick={() => void api.openFolder(memories[p.path]!.folder).catch((e) => onError(String(e)))}
+              >
+                <FolderOpen /> Open files
+              </Button>
+            )
+          }
+        >
+          <div className="p-4 text-sm leading-relaxed">
+            {memories[p.path]?.text.trim() ? (
+              <Markdown text={memories[p.path]!.text} />
+            ) : (
+              <span className="text-muted-foreground">Nothing remembered yet.</span>
+            )}
           </div>
         </Group>
       ))}

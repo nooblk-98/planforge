@@ -2,6 +2,7 @@ import {
   Check,
   ChevronDown,
   Circle,
+  CirclePause,
   CircleAlert,
   Code,
   FlaskConical,
@@ -17,10 +18,11 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, CLI_NAMES, type Approval, type PastRun, type Plan, type Stage, type Turn } from "./api";
-import { withHeld, type Session } from "./session";
+import { Markdown } from "./Markdown";
+import { isStop, type Session } from "./session";
 import { STAGES, TITLES, type Line, type Steps } from "./steps";
 import { Button, cn, CopyButton, Dot, Fold, Input, Spinner } from "./ui";
-import { clock, folderName } from "./util";
+import { clock, folderName, modelName } from "./util";
 
 export const CARD = "rounded-xl border bg-card p-4";
 
@@ -46,7 +48,7 @@ function Activity({ line }: { line: string }) {
   );
 }
 
-export function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
+export function StepList({ steps, stages, direct }: { steps: Steps; stages: Stage[]; direct: boolean }) {
   const [open, setOpen] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const running = STAGES.some((name) => steps[name].state === "running");
@@ -58,13 +60,14 @@ export function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
 
   return (
     <div className="overflow-hidden rounded-xl border bg-card py-1">
-      {STAGES.map((name) => {
+      {STAGES.filter((name) => !direct || name === "plan" || name === "work").map((name) => {
         const step = steps[name];
-        const agent = stages.find((s) => s.stage === name);
+        // A small change is made by the planner itself.
+        const agent = stages.find((s) => s.stage === (direct ? "plan" : name));
         const spent = step.spent + (step.state === "running" ? now - step.since : 0);
         const expanded = open === name;
         const agentName = agent
-          ? [CLI_NAMES[agent.cli], agent.model ?? "default model", agent.effort].filter(Boolean).join(" · ")
+          ? [CLI_NAMES[agent.cli], agent.model ? modelName(agent.model) : "default model", agent.effort].filter(Boolean).join(" · ")
           : "";
         return (
           <div key={name} className={`step ${step.state}`}>
@@ -75,6 +78,7 @@ export function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
             >
               <span className="mt-0.5 grid size-4 shrink-0 place-items-center">
                 {step.state === "running" && <Spinner className="text-warning" />}
+                {step.state === "asking" && <CirclePause className="size-4 text-warning" />}
                 {step.state === "done" && <Check className="size-4 text-success" />}
                 {step.state === "failed" && <X className="size-4 text-error" />}
                 {step.state === "waiting" && <Circle className="size-3 text-muted-foreground/40" />}
@@ -85,7 +89,7 @@ export function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
                     {TITLES[name]}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                    {step.state === "done" ? "" : step.detail}
+                    {step.state === "asking" ? "waiting for you" : step.state === "done" ? "" : step.detail}
                   </span>
                   <span className="text-xs text-muted-foreground tabular-nums">
                     {step.state === "waiting" ? "" : clock(spent)}
@@ -109,12 +113,13 @@ export function StepList({ steps, stages }: { steps: Steps; stages: Stage[] }) {
           </div>
         );
       })}
+      {direct && <p className="m-0 px-3 pt-1 pb-1.5 text-xs text-muted-foreground">A small change, so nothing reviews or tests it.</p>}
     </div>
   );
 }
 
 /** Everything the agents are doing, as it happens: files read, searches, commands and edits. */
-function Feed({ lines, busy }: { lines: Line[]; busy: boolean }) {
+function Feed({ lines, busy, waiting }: { lines: Line[]; busy: boolean; waiting?: boolean }) {
   const [open, setOpen] = useState<boolean | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const shown = open ?? busy;
@@ -125,8 +130,14 @@ function Feed({ lines, busy }: { lines: Line[]; busy: boolean }) {
   return (
     <div className="rounded-xl border bg-card">
       <button type="button" onClick={() => setOpen(!shown)} className="flex h-9 w-full items-center gap-2 px-3 text-left text-sm">
-        {busy ? <Spinner className="text-warning" /> : <Check className="size-4 text-success" />}
-        <span className="shrink-0 font-medium">{busy ? "Working" : "Activity"}</span>
+        {waiting ? (
+          <CirclePause className="size-4 text-warning" />
+        ) : busy ? (
+          <Spinner className="text-primary" />
+        ) : (
+          <Check className="size-4 text-muted-foreground" />
+        )}
+        <span className="shrink-0 font-medium">{waiting ? "Waiting for you" : busy ? "Working" : "Activity"}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
           {shown ? "" : `${lines.length} ${lines.length === 1 ? "step" : "steps"}`}
         </span>
@@ -167,8 +178,10 @@ function Asked({ text, files }: { text: string; files?: string[] }) {
 function Answer({ text }: { text: string }) {
   return (
     <div className="flex items-start gap-1">
-      <div className="min-w-0 flex-1 text-sm leading-relaxed whitespace-pre-wrap">
-        <Fold height={240}>{text}</Fold>
+      <div className="min-w-0 flex-1 text-sm leading-relaxed">
+        <Fold height={360}>
+          <Markdown text={text} />
+        </Fold>
       </div>
       <CopyButton text={text} title="Copy answer" />
     </div>
@@ -186,8 +199,25 @@ function Tested({ tried }: { tried: { passed: boolean; ran: boolean; report: str
             ? "Tested: the app did not pass"
             : "The test could not run"}
       </h3>
-      <div className="text-sm whitespace-pre-wrap text-muted-foreground">
-        <Fold>{tried.report}</Fold>
+      <div className="text-sm text-muted-foreground">
+        <Fold>
+          <Markdown text={tried.report} />
+        </Fold>
+      </div>
+    </div>
+  );
+}
+
+/** Why a run ended early. It stays with its chat. */
+function Failure({ error }: { error: string }) {
+  if (isStop(error)) return <p className="m-0 text-sm text-muted-foreground">You stopped this run. Nothing was added to your folder.</p>;
+  return (
+    <div className={cn(CARD, "border-error/40")}>
+      <h3 className="m-0 mb-1 flex items-center gap-2 text-sm font-semibold">
+        <Dot tone="error" /> Did not finish
+      </h3>
+      <div className="text-sm break-words whitespace-pre-wrap text-muted-foreground">
+        <Fold>{error}</Fold>
       </div>
     </div>
   );
@@ -233,18 +263,21 @@ function PlanCard({ plan, children }: { plan: Plan; children?: React.ReactNode }
     <div className={CARD}>
       <h3 className="m-0 mb-1 text-sm font-semibold">Plan</h3>
       <div className="mb-3 text-sm leading-relaxed">
-        <Fold height={70}>{plan.summary}</Fold>
+        <Fold height={110}>
+          <Markdown text={plan.summary} breaks={false} />
+        </Fold>
       </div>
       {plan.tasks.map((task, i) => (
         <div key={i} className="mb-3 flex gap-3">
           <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-[11px] font-medium">{i + 1}</span>
           <div className="min-w-0">
             <div className="text-sm font-medium">{task.title}</div>
-            <Fold height={48}>
-              <p className="my-1 text-sm leading-relaxed text-muted-foreground">{task.instructions}</p>
+            <Fold height={120}>
+              <Markdown text={task.instructions} className="my-1 text-sm leading-relaxed text-muted-foreground" />
               {task.acceptance.map((item, j) => (
                 <div key={j} className="flex items-start gap-1.5 text-xs text-muted-foreground">
-                  <Check className="mt-0.5 size-3 shrink-0" /> {item}
+                  <Check className="mt-0.5 size-3 shrink-0" />
+                  <Markdown text={item} breaks={false} />
                 </div>
               ))}
             </Fold>
@@ -269,6 +302,8 @@ type LiveProps = {
   /** Start the project and show it. */
   onRun: () => void;
   onSession: (session: Session | null) => void;
+  /** The user approved the plan. */
+  onExecute: () => void;
   onAct: (work: () => Promise<void>) => Promise<void>;
   onChanges: () => void;
   /** The right panel, which holds what to do with a finished run. */
@@ -278,7 +313,7 @@ type LiveProps = {
   onAnswer: (approve: boolean) => void;
 };
 
-export function Live({ session, feed, busy, applied, current, onApply, onCommit, onRun, onSession, onAct, onChanges, onShowPanel, onRevise, approval, onAnswer }: LiveProps) {
+export function Live({ session, feed, busy, applied, current, onApply, onCommit, onRun, onSession, onExecute, onAct, onChanges, onShowPanel, onRevise, approval, onAnswer }: LiveProps) {
   const { plan, result } = session;
   const [saved, setSaved] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -290,7 +325,7 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
         <History turns={session.history} />
         <Asked text={session.goal} files={session.files} />
         <Feed lines={feed} busy={busy} />
-        <Answer text={plan.answer} />
+        {plan.answer && <Answer text={plan.answer} />}
         <Learned path={session.path} items={plan.requirements} onAct={onAct} />
         {plan.action === "apply" &&
           (branch && !applied.includes(branch) ? (
@@ -323,6 +358,7 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
             Commit the changes in my folder
           </Button>
         )}
+        {session.failed && <Failure error={session.failed} />}
       </>
     );
   }
@@ -335,6 +371,7 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
       <Asked text={session.goal} files={session.files} />
       {/* In the order it happened: reading, then the plan, then the work on it. */}
       <Feed lines={feed.slice(0, planned)} busy={busy && !plan} />
+      {!session.approved && session.failed && <Failure error={session.failed} />}
       {plan && (
         <PlanCard plan={plan}>
           {plan.direct && !session.approved && (
@@ -347,13 +384,7 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
               <Button
                 variant="primary"
                 disabled={busy}
-                onClick={() => {
-                  onSession({ ...session, approved: true });
-                  void onAct(async () => {
-                    const done = withHeld(await api.execute(), session.pending);
-                    onSession({ ...session, approved: true, result: done });
-                  });
-                }}
+                onClick={onExecute}
               >
                 Approve and run
               </Button>
@@ -385,8 +416,9 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
       )}
       {plan && <Learned path={session.path} items={plan.requirements} onAct={onAct} />}
       {session.approved && (
-        <Feed lines={feed.slice(planned)} busy={busy && !result} />
+        <Feed lines={feed.slice(planned)} busy={busy && !result} waiting={!!approval} />
       )}
+      {session.approved && session.failed && <Failure error={session.failed} />}
       {approval && (
         <div className={cn(CARD, "border-warning/50")}>
           <h3 className="m-0 mb-1 text-sm font-semibold">
@@ -418,6 +450,7 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
                   ? `Not added to ${current ?? "your folder"}, because ${result.tried.ran ? "the test did not pass. Send a message to have it fixed, or" : "the test could not run. You can"}`
                   : `Not added to ${current ?? "your folder"}, because the work before it did not pass a test. You can`
                 : "Done, but not added to your folder yet."}
+            {plan?.direct && " It was a small change, so it was not reviewed or tested."}
             <button type="button" className="text-foreground underline underline-offset-2" onClick={onShowPanel}>
               {applied.includes(result.branch) ? "Run, undo or publish it" : result.held ? "add it anyway" : "Add it"} in the right panel
             </button>
@@ -561,7 +594,12 @@ export function Publish({ session, result, busy, applied, current, plain, onSess
       {published && (
         <p className="mb-0 text-xs break-all text-muted-foreground">Pushed {published.branch}.</p>
       )}
-      {published?.url && <p className="text-sm break-all">Pull request: {published.url}</p>}
+      {published?.url && (
+        <p className="my-2 flex items-center gap-1 text-sm">
+          <span className="min-w-0 break-all">Pull request: {published.url}</span>
+          <CopyButton text={published.url} title="Copy link" />
+        </p>
+      )}
       {published?.pushedOnly && (
         <p className="text-sm text-error">Pushed, but could not open the pull request: {published.pushedOnly}</p>
       )}
@@ -575,7 +613,8 @@ export function Publish({ session, result, busy, applied, current, plain, onSess
   );
 }
 
-export function Past({ run }: { run: PastRun }) {
+/** A run from before chats were kept, or one that failed. */
+export function Past({ run, onChanges }: { run: PastRun; onChanges?: () => void }) {
   return (
     <>
       <div className="max-w-[80%] self-end rounded-2xl bg-message px-3.5 py-2 text-sm whitespace-pre-wrap">
@@ -586,7 +625,11 @@ export function Past({ run }: { run: PastRun }) {
         <b className="font-medium">{run.outcome === "passed" ? "Passed" : "Failed"}</b>
         {run.seconds !== undefined && <span className="text-muted-foreground">in {clock(run.seconds * 1000)}</span>}
         <span className="flex-1" />
-        <code className="font-mono text-xs text-muted-foreground">{run.branch}</code>
+        {onChanges && (
+          <Button size="sm" onClick={onChanges}>
+            See changes
+          </Button>
+        )}
       </div>
       <PlanCard plan={run.plan}>
         {run.tasks?.flatMap((task) =>
@@ -598,6 +641,7 @@ export function Past({ run }: { run: PastRun }) {
         )}
         {run.error && <p className="text-sm whitespace-pre-wrap text-error">{run.error}</p>}
       </PlanCard>
+      {run.app_test && <Tested tried={run.app_test} />}
     </>
   );
 }

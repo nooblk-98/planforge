@@ -3,6 +3,8 @@ import type { Project } from "./api";
 import { Button } from "./ui";
 import { projectName } from "./util";
 
+const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
 export function Projects(props: { projects: Project[]; onOpen: (path: string) => void; onAdd: () => void; onManage: () => void }) {
   return (
     <div className="mx-auto w-full max-w-[44rem] px-6 py-6">
@@ -19,7 +21,7 @@ export function Projects(props: { projects: Project[]; onOpen: (path: string) =>
             <Folder className="size-5 text-muted-foreground" />
             <div className="mt-2 text-sm font-medium">{projectName(p)}</div>
             <div className="truncate text-xs text-muted-foreground">{p.path}</div>
-            <div className="mt-2 text-xs text-muted-foreground">{p.runs.length} runs</div>
+            <div className="mt-2 text-xs text-muted-foreground">{count(p.chats.length, "chat")} · {count(p.runs.length, "run")}</div>
           </button>
         ))}
       </div>

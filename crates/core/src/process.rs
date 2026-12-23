@@ -253,6 +253,34 @@ pub fn reveal(folder: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// Shows a message in the corner of the screen. `clicked` runs when the user presses it.
+/// Only Windows has one so far; elsewhere nothing is shown.
+pub fn notify(title: &str, body: &str, clicked: impl Fn() + Send + 'static) -> Result<()> {
+    #[cfg(windows)]
+    {
+        use tauri_winrt_notification::Toast;
+        // Windows shows messages only from an app in the Start menu, which a build that
+        // is still being worked on is not.
+        let app = if cfg!(debug_assertions) {
+            Toast::POWERSHELL_APP_ID
+        } else {
+            "dev.planforge.desktop"
+        };
+        Toast::new(app)
+            .title(title)
+            .text1(body)
+            .on_activated(move |_| {
+                clicked();
+                Ok(())
+            })
+            .show()
+            .context("Windows did not show the notification")?;
+    }
+    #[cfg(not(windows))]
+    let _ = (title, body, clicked);
+    Ok(())
+}
+
 /// Runs the user's own test command through the platform shell.
 pub fn shell(command: &str) -> Command {
     #[cfg(windows)]

@@ -73,17 +73,18 @@ fn reason(stderr: &str) -> String {
         .lines()
         .filter(|l| !l.starts_with("warning:") && !l.trim().is_empty())
         .collect();
+    // Git names the files a complaint is about on indented lines below it.
     let serious: Vec<&str> = lines
         .iter()
         .copied()
         .filter(|l| {
-            ["fatal:", "error:", "CONFLICT"]
+            ["fatal:", "error:", "CONFLICT", "\t"]
                 .iter()
                 .any(|p| l.starts_with(p))
         })
         .collect();
     let shown = if serious.is_empty() { &lines } else { &serious };
-    process::tail(&shown[..shown.len().min(3)].join("\n"), 400)
+    process::tail(&shown[..shown.len().min(8)].join("\n"), 600)
 }
 
 pub fn root(dir: &Path) -> Result<PathBuf> {
@@ -472,7 +473,22 @@ pub fn switch(repo: &Path, branch: &str) -> Result<()> {
     if !branches(repo)?.iter().any(|name| name == branch) {
         bail!("there is no branch called {branch}");
     }
-    git(repo, &["switch", "-q", branch]).map(drop)
+    let Err(error) = git(repo, &["switch", "-q", branch]) else {
+        return Ok(());
+    };
+    let message = error.to_string();
+    let files: Vec<&str> = message
+        .lines()
+        .filter_map(|line| line.strip_prefix('\t'))
+        .collect();
+    if files.is_empty() {
+        return Err(error);
+    }
+    bail!(
+        "Still on this branch: switching to {branch} would overwrite your changes in {}. \
+         Commit or undo them first.",
+        files.join(", ")
+    )
 }
 
 /// The branch `origin` treats as its main one, when it says.
@@ -530,6 +546,42 @@ pub fn diff_since(worktree: &Path, base: &str) -> Result<String> {
         worktree,
         &["diff", "--no-ext-diff", "--no-color", base, "HEAD"],
     )
+}
+
+/// An earlier run, read back from its commits.
+pub struct Earlier {
+    pub diff: String,
+    /// The branch checked out now has all of it.
+    pub added: bool,
+    /// Its own branch is still there. Adding a run removes it.
+    pub kept: bool,
+}
+
+/// `base` and `tip` are where the run started and ended, when its record says so.
+pub fn earlier(repo: &Path, branch: &str, base: Option<&str>, tip: Option<&str>) -> Earlier {
+    let commit = |name: &str| {
+        let name = format!("{name}^{{commit}}");
+        git(repo, &["rev-parse", "-q", "--verify", &name])
+            .ok()
+            .map(|id| id.trim().to_owned())
+    };
+    let own = commit(&format!("refs/heads/{branch}"));
+    let kept = own.is_some();
+    // A commit nothing refers to any more can be cleaned up by git, so either may be gone.
+    let (base, tip) = (base.and_then(commit), own.or_else(|| tip.and_then(commit)));
+    let ahead = |tip: &String| git(repo, &["rev-list", "--count", &format!("HEAD..{tip}")]);
+    let added = tip
+        .as_ref()
+        .is_some_and(|tip| ahead(tip).is_ok_and(|n| n.trim() == "0"));
+    let diff = match (&base, &tip) {
+        (Some(base), Some(tip)) => git(
+            repo,
+            &["diff", "--no-ext-diff", "--no-color", base, tip, "--"],
+        )
+        .unwrap_or_default(),
+        _ => String::new(),
+    };
+    Earlier { diff, added, kept }
 }
 
 pub fn has_origin(repo: &Path) -> Result<bool> {
