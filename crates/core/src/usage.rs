@@ -1,7 +1,7 @@
 //! What each agent spent, so runs can be compared.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
     pub calls: u32,
     pub input_tokens: u64,
@@ -13,7 +13,7 @@ pub struct Usage {
 }
 
 /// Running totals for one `Pipeline`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Totals {
     pub claude: Usage,
     pub opencode: Usage,

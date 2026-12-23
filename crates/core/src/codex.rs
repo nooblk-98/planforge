@@ -157,6 +157,13 @@ impl Codex {
         say: &dyn Fn(String),
     ) -> Result<String> {
         cmd.current_dir(dir)
+            .args(
+                agent
+                    .images
+                    .iter()
+                    .flat_map(|image| ["--image".as_ref(), image.as_os_str()]),
+            )
+            // After the pictures: that flag takes every value up to the next flag.
             .args(["--json", "--ephemeral", "--color", "never"]);
         if let Some(model) = &agent.model {
             cmd.args(["--model", model]);

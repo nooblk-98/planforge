@@ -3,6 +3,7 @@ import type { StageName } from "./api";
 
 export type RunEvent =
   | { type: "planning" | "setting_up" | "learning" | "describing" }
+  | { type: "started"; branch: string }
   | { type: "coding"; task: number; attempt: number }
   | { type: "testing" | "reviewing" | "committed"; task: number }
   | { type: "rejected"; task: number; feedback: string }
@@ -55,7 +56,7 @@ export function settle(steps: Steps, ok: boolean, now = Date.now()): Steps {
 
 /** What an event adds to the live feed, if anything. */
 export function feedLine(event: RunEvent, tasks: number): Line | null {
-  if (event.type === "changes") return null;
+  if (event.type === "changes" || event.type === "started") return null;
   if (event.type === "activity") return { stage: event.stage, text: event.text };
   const steps = apply(freshSteps(), event, tasks);
   if (event.type === "rejected") return { stage: "review", text: `Rejected: ${event.feedback}` };
@@ -139,7 +140,7 @@ export function apply(steps: Steps, event: RunEvent, tasks: number, now = Date.n
       break;
     case "tried": {
       const detail = event.passed ? "" : event.ran ? "did not pass" : "could not run";
-      const why = event.passed ? [] : [event.ran ? `Did not pass: ${event.report}` : event.report];
+      const why = event.passed ? [] : [event.ran ? `Did not pass: ${event.report}` : `Could not run: ${event.report}`];
       next.test = { ...next.test, detail, log: [...next.test.log, ...why] };
       finish("test", event.passed ? "done" : "failed");
       break;

@@ -66,6 +66,7 @@ pub fn watch(
         .stderr(Stdio::piped());
     own_group(&mut cmd);
     let mut child = spawn(&mut cmd).with_context(|| format!("could not start {name}"))?;
+    let group = Group::of(&child);
 
     let mut input = child.stdin.take().expect("piped stdin");
     let text = stdin.to_owned();
@@ -86,11 +87,11 @@ pub fn watch(
             break status;
         }
         if STOPPED.load(Ordering::SeqCst) {
-            kill_tree(&mut child);
+            group.end(&mut child);
             bail!("Stopped by you");
         }
         if started.elapsed() > timeout {
-            kill_tree(&mut child);
+            group.end(&mut child);
             bail!(
                 "{name} did not finish within {} seconds and was stopped",
                 timeout.as_secs()
@@ -108,7 +109,8 @@ pub fn watch(
     while let Ok(line) = errors.recv_timeout(left()) {
         stderr += &line;
     }
-    stop_leftovers(child.id());
+    // Whatever the program left running ends with it.
+    drop(group);
     Ok(Output {
         success: status.success(),
         stdout,
@@ -130,6 +132,7 @@ pub fn ask_line<T>(
         .stderr(Stdio::null());
     own_group(&mut cmd);
     let mut child = spawn(&mut cmd).with_context(|| format!("could not start {name}"))?;
+    let group = Group::of(&child);
     let mut open = child.stdin.take().expect("piped stdin");
     // A short request fits the pipe, so writing cannot block.
     let _ = open.write_all(input.as_bytes());
@@ -146,7 +149,7 @@ pub fn ask_line<T>(
         }
     };
     drop(open);
-    kill_tree(&mut child);
+    group.end(&mut child);
     answer.with_context(|| format!("{name} did not answer"))
 }
 
@@ -186,30 +189,88 @@ fn reader(from: impl Read + Send + 'static) -> mpsc::Receiver<String> {
     incoming
 }
 
-/// Ends what is still running in a finished program's group. Windows has no group to
-/// name once the parent is gone, so there such a server stays until the user ends it.
-fn stop_leftovers(_group: u32) {
+/// A program with everything it starts. Dropping it ends all of that: an agent's dev
+/// server must not stay when the agent is done. On Windows it is a job, which Windows
+/// itself also ends if XForge crashes.
+pub(crate) struct Group {
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
     #[cfg(unix)]
-    let _ = Command::new("kill")
-        .args(["-KILL", "--", &format!("-{_group}")])
-        .output();
+    id: u32,
 }
+
+impl Group {
+    #[cfg(windows)]
+    pub(crate) fn of(child: &Child) -> Self {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        // SAFETY: the job handle is owned here from the moment it exists, the limits are a
+        // plain struct of the size that is passed, and `child` keeps its handle open.
+        let job = unsafe {
+            let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            (!raw.is_null()).then(|| {
+                let job = OwnedHandle::from_raw_handle(raw);
+                let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                SetInformationJobObject(
+                    raw,
+                    JobObjectExtendedLimitInformation,
+                    std::ptr::from_ref(&limits).cast(),
+                    std::mem::size_of_val(&limits) as u32,
+                );
+                AssignProcessToJobObject(raw, child.as_raw_handle());
+                job
+            })
+        };
+        Self { job }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn of(child: &Child) -> Self {
+        Self { id: child.id() }
+    }
+
+    /// Ends the program itself as well, and waits for it.
+    pub(crate) fn end(self, child: &mut Child) {
+        kill_tree(child);
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        // Closing the last handle of the job ends what is in it.
+        #[cfg(windows)]
+        drop(self.job.take());
+        #[cfg(unix)]
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{}", self.id)])
+            .output();
+    }
+}
+
+/// A shell leaves its own folder in this variable, and OpenCode trusts it over the folder it
+/// is started in. Passed on, an agent would work in the user's folder, not in its copy.
+const PWD: &str = "PWD";
 
 #[cfg(windows)]
 pub(crate) fn own_group(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.creation_flags(CREATE_NO_WINDOW).env_remove(PWD);
 }
 
 #[cfg(unix)]
 pub(crate) fn own_group(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
-    cmd.process_group(0);
+    cmd.process_group(0).env_remove(PWD);
 }
 
 /// Agents start shells and dev servers, so killing only the parent would leak them.
-pub(crate) fn kill_tree(child: &mut Child) {
+fn kill_tree(child: &mut Child) {
     let pid = child.id();
     #[cfg(windows)]
     {

@@ -36,7 +36,11 @@ export type Plan = {
   requirements: string[];
   /** "apply" or "commit": something the user can do to their folder with one click. */
   action?: string;
+  /** The branch of an earlier run of this chat that this builds on, as it is not in the folder yet. */
+  pending?: string | null;
 };
+/** What the user says to a task that is ready. `change` asks for something different. */
+export type StepAnswer = { approve: boolean; change?: string };
 export type Turn = { message: string; reply: string };
 export type Draft = { title: string; body: string };
 export type Permission = "manual" | "auto" | "uninterrupted";
@@ -82,7 +86,6 @@ export type Project = {
 
 export type Result = {
   branch: string;
-  worktree: string;
   lessons: string[];
   /** What running the built app showed. Missing for a small change. */
   tried?: { passed: boolean; ran: boolean; report: string } | null;
@@ -91,6 +94,23 @@ export type Result = {
   diff: string;
   canPublish: boolean;
   usage: { claude: Usage; opencode: Usage; codex: Usage };
+};
+
+/** An earlier run, read back from its record. */
+export type OpenedRun = {
+  goal: string;
+  plan: Plan;
+  outcome: string;
+  error?: string | null;
+  diff: string;
+  /** The branch checked out now has all of it. */
+  added: boolean;
+  /** Its own branch is still there to add. */
+  kept: boolean;
+  undoable: boolean;
+  /** It left something to continue with. */
+  resumable: boolean;
+  result: Result;
 };
 
 export type Status = {
@@ -104,26 +124,30 @@ export type Model = { id: string; name: string; detail: string; efforts: string[
 export type Update = { version: string; changelog: string };
 
 export const api = {
-  plan: (path: string, goal: string, test: string, setup: string, history: Turn[], files: string[], followUp: boolean) =>
-    invoke<Plan>("plan", { path, goal, test, setup, history, files, followUp }),
+  plan: (path: string, goal: string, test: string, setup: string, history: Turn[], files: string[], branches: string[]) =>
+    invoke<Plan>("plan", { path, goal, test, setup, history, files, branches }),
   projectInfo: (path: string) => invoke<ProjectInfo>("project_info", { path }),
   /** Returns the files that clash, or none when the changes were applied. */
   applyRun: (path: string, branch: string, keep?: "mine" | "runs") =>
     invoke<string[]>("apply_run", { path, branch, keep }),
-  undoRun: (branch: string) => invoke<void>("undo_run", { branch }),
+  undoRun: (path: string, branch: string) => invoke<void>("undo_run", { path, branch }),
   switchBranch: (path: string, branch: string) => invoke<void>("switch_branch", { path, branch }),
   saveChat: (path: string, chat: Chat) => invoke<void>("save_chat", { path, chat }),
   renameChat: (path: string, id: string, title: string) => invoke<void>("rename_chat", { path, id, title }),
   deleteChat: (path: string, id: string) => invoke<void>("delete_chat", { path, id }),
   addRemote: (path: string, url: string) => invoke<void>("add_remote", { path, url }),
   commitFolder: (path: string, message: string) => invoke<void>("commit_folder", { path, message }),
-  /** What an earlier run changed, whether the folder has it, and whether its branch is still there to add. */
-  runDiff: (path: string, branch: string) => invoke<{ diff: string; added: boolean; kept: boolean }>("run_diff", { path, branch }),
+  openRun: (path: string, branch: string) => invoke<OpenedRun>("open_run", { path, branch }),
+  /** Carries on a run that was stopped, failed or cut off. */
+  resumeRun: (path: string, branch: string) => invoke<Result>("resume_run", { path, branch }),
+  /** Keeps a pasted picture as a file, to attach it. */
+  keepPicture: (bytes: ArrayBuffer, kind: string) => invoke<string>("keep_picture", bytes, { headers: { kind } }),
   notify: (title: string, body: string) => invoke<void>("notify", { title, body }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   execute: () => invoke<Result>("execute"),
-  draft: () => invoke<Draft>("draft"),
-  publish: (draft: Draft) => invoke<{ branch: string; url?: string; pushedOnly?: string }>("publish_run", { draft }),
+  draft: (path: string, branch: string) => invoke<Draft>("draft", { path, branch }),
+  publish: (path: string, draft: Draft) =>
+    invoke<{ branch: string; url?: string; updated?: boolean; pushedOnly?: string }>("publish_run", { path, draft }),
   stop: () => invoke<void>("stop"),
   forgetRequirement: (path: string, requirement: string) =>
     invoke<void>("forget_requirement", { path, requirement }),
@@ -140,7 +164,7 @@ export const api = {
   setModel: (stage: StageName, model: string | null) => invoke<Stage[]>("set_model", { stage, model }),
   addSkill: (stages: StageName[], source: string) => invoke<Stage[]>("add_skill", { stages, source }),
   removeSkill: (stage: StageName, name: string) => invoke<Stage[]>("remove_skill", { stage, name }),
-  answerStep: (approve: boolean) => invoke<void>("answer_step", { approve }),
+  answerStep: (reply: StepAnswer) => invoke<void>("answer_step", { reply }),
   permission: () => invoke<Permission>("permission"),
   setPermission: (level: Permission) => invoke<void>("set_permission", { level }),
   setEffort: (stage: StageName, effort: string | null) => invoke<Stage[]>("set_effort", { stage, effort }),
@@ -152,7 +176,7 @@ export const api = {
   renameRun: (path: string, branch: string, title: string) => invoke<void>("rename_run", { path, branch, title }),
   deleteRun: (path: string, branch: string) => invoke<void>("delete_run", { path, branch }),
   testProject: () => invoke<{ passed: boolean; ran: boolean; report: string }>("test_project"),
-  push: () => invoke<void>("push_run"),
+  push: (path: string) => invoke<void>("push_run", { path }),
   setGoUsage: (allowed: boolean) => invoke<void>("set_go_usage", { allowed }),
   limits: (cli: Cli) => invoke<Limits>("limits", { cli }),
   presets: () => invoke<Presets>("presets"),
@@ -163,8 +187,8 @@ export const api = {
   rounds: () => invoke<number>("rounds"),
   setRounds: (rounds: number) => invoke<void>("set_rounds", { rounds }),
   /** `command` is what ran; null when XForge serves the pages itself. */
-  runApp: (path: string, command: string) =>
-    invoke<{ command: string | null; copy: boolean }>("run_app", { path, command }),
+  runApp: (path: string, command: string, branches: string[]) =>
+    invoke<{ command: string | null; copy: boolean }>("run_app", { path, command, branches }),
   stopApp: () => invoke<void>("stop_app"),
   openApp: (url: string) => invoke<void>("open_app", { url }),
   version: () => invoke<string>("app_version"),

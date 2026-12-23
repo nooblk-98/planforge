@@ -14,6 +14,8 @@ pub struct Draft {
 
 pub enum Published {
     PullRequest(String),
+    /// The branch already had an open pull request, which now has the new commits.
+    Updated(String),
     /// The branch is on `origin`, but no pull request could be opened.
     PushedOnly(String),
 }
@@ -45,10 +47,22 @@ pub fn publish(repo: &Path, branch: &str, draft: &Draft) -> Result<(String, Publ
         .args(["--title", &title, "--body-file", "-"]);
     let published = match process::run(cmd, &draft.body, Duration::from_secs(120)) {
         Ok(out) if out.success => Published::PullRequest(out.stdout.trim().to_owned()),
-        Ok(out) => Published::PushedOnly(process::tail(out.stderr.trim(), 2000)),
+        Ok(out) => match open_already(&out.stderr) {
+            Some(url) => Published::Updated(url),
+            None => Published::PushedOnly(process::tail(out.stderr.trim(), 2000)),
+        },
         Err(error) => Published::PushedOnly(format!("{error:#}")),
     };
     Ok((head, published))
+}
+
+/// The address `gh` names when the branch has an open pull request.
+fn open_already(said: &str) -> Option<String> {
+    let (_, after) = said.split_once("already exists")?;
+    after
+        .split_whitespace()
+        .find(|word| word.starts_with("https://"))
+        .map(str::to_owned)
 }
 
 /// `feature/add-hello`, from the pull request's title. The title is a model's, so only
@@ -69,7 +83,17 @@ fn feature_name(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::feature_name;
+    use super::{feature_name, open_already};
+
+    #[test]
+    fn finds_the_pull_request_that_is_open() {
+        let said = "a pull request for branch \"x\" into branch \"main\" already exists:\nhttps://github.com/a/b/pull/7\n";
+        assert_eq!(
+            open_already(said).as_deref(),
+            Some("https://github.com/a/b/pull/7")
+        );
+        assert_eq!(open_already("no access to https://github.com/a/b"), None);
+    }
 
     #[test]
     fn names_a_branch_after_the_title() {

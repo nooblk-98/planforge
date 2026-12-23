@@ -159,8 +159,7 @@ impl Claude {
             activity.claude(line).into_iter().for_each(say)
         })?;
         add_usage(&out.stdout, usage);
-        parse_text(&out.stdout)
-            .with_context(|| format!("Claude failed. {}", process::tail(out.stderr.trim(), 2000)))
+        parse_text(&out.stdout).with_context(|| failed(&out.stderr))
     }
 
     /// Asks a question about `dir` and returns an answer that matches `schema`.
@@ -191,14 +190,25 @@ impl Claude {
             // So Claude can read the other files a skill refers to.
             cmd.arg("--add-dir").arg(skills.skills_dir());
         }
+        if let Some(folder) = agent.images.first().and_then(|image| image.parent()) {
+            // They are copies in a folder of their own.
+            cmd.arg("--add-dir").arg(folder);
+        }
         usage.calls += 1;
         let mut activity = Activity::new(dir);
         let out = process::watch(cmd, prompt, self.timeout, &mut |line| {
             activity.claude(line).into_iter().for_each(say)
         })?;
         add_usage(&out.stdout, usage);
-        parse_answer(&out.stdout)
-            .with_context(|| format!("Claude failed. {}", process::tail(out.stderr.trim(), 2000)))
+        parse_answer(&out.stdout).with_context(|| failed(&out.stderr))
+    }
+}
+
+/// What goes before the reason Claude itself gives.
+fn failed(stderr: &str) -> String {
+    match process::tail(stderr.trim(), 2000) {
+        said if said.is_empty() => "Claude failed".into(),
+        said => format!("Claude failed. {said}"),
     }
 }
 

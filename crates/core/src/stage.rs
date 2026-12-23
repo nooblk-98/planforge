@@ -1,10 +1,13 @@
 //! The five stages of a run. Each has its own model and its own skills.
-use crate::skills::{self, SkillSet};
+use crate::{
+    records,
+    skills::{self, SkillSet},
+};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -130,6 +133,8 @@ pub struct Agent {
     /// Reasoning effort, such as `high`. `None` leaves it to the CLI.
     pub effort: Option<String>,
     pub skills: Option<SkillSet>,
+    /// Pictures the user attached to this one call.
+    pub images: Vec<PathBuf>,
 }
 
 impl Agent {
@@ -140,6 +145,7 @@ impl Agent {
             model: None,
             effort: None,
             skills: None,
+            images: Vec::new(),
         }
     }
 }
@@ -198,6 +204,7 @@ impl Agents {
                 model: settings.models.get(&stage).cloned(),
                 effort: settings.efforts.get(&stage).cloned(),
                 skills: skills::installed(data, stage)?,
+                images: Vec::new(),
             })
         };
         Ok(Self {
@@ -461,11 +468,10 @@ impl Settings {
 
     pub fn save(&self, data: &Path) -> Result<()> {
         fs::create_dir_all(data)?;
-        fs::write(
-            data.join("settings.json"),
-            serde_json::to_string_pretty(self)?,
-        )?;
-        Ok(())
+        records::write(
+            &data.join("settings.json"),
+            &serde_json::to_string_pretty(self)?,
+        )
     }
 }
 

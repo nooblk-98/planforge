@@ -27,6 +27,8 @@ type Props = {
   page: string;
   session: Session | null;
   past: PastRun | null;
+  /** The chat on screen, which is another one when the user looks around during a run. */
+  shown?: string;
   /** Where the chat in `session` stands, when that is worth a mark. */
   tone?: Tone;
   updater: Updater;
@@ -97,7 +99,7 @@ export function Sidebar(props: Props) {
       <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
         {projects.map((project) => {
           const open = project.path === props.selected;
-          const runs = looseRuns(project, session?.result?.branch);
+          const runs = looseRuns(project, session?.branch);
           const here = session?.path === project.path ? session : null;
           const unsaved = here && !project.chats.some((c) => c.id === here.chat) ? here : null;
           return (
@@ -167,7 +169,7 @@ export function Sidebar(props: Props) {
                     <Thread
                       title={titleOf(unsaved.goal)}
                       tone={tone}
-                      active={props.page === "thread" && !past}
+                      active={props.page === "thread" && !past && props.shown === unsaved.chat}
                       onClick={() => props.onRun(project.path, null)}
                     />
                   )}
@@ -211,7 +213,7 @@ export function Sidebar(props: Props) {
                           title={title}
                           time={ago(chat.id, now)}
                           tone={open ? tone : "idle"}
-                          active={props.page === "thread" && !past && open}
+                          active={props.page === "thread" && !past && props.shown === chat.id}
                           onClick={() => props.onChat(project.path, chat)}
                         />
                       </RowMenu>

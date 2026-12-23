@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.17.0
+- Continue: a run that was stopped, failed, hit a usage limit or was cut off when the app closed can go on from its last
+  finished task. You can choose another agent first. A test that could not run can be tried again by itself.
+- Read other chats while a run works. There is still one run at a time.
+- A task that waits for your approval can be sent back with what should be different. In Changes, click a line number
+  to comment on that line, then send all comments at once. After a run they go out as your next message.
+- Attach or paste pictures (PNG, JPG, GIF, WebP) as well as text files.
+- Closing the window during a run asks first. No agent, or server it started, keeps running after it is done or after
+  the app closes.
+- Chats survive a restart: a follow-up still builds on work that is not in your folder yet, Undo still works, and the
+  chat shows its last run with everything you can do with it.
+- A pull request describes everything on its branch, not only the last run. If one is already open, it gets the new
+  commits instead of an error. A push that is refused because origin is ahead says what to do.
+- Fixed: started from a Git Bash window, OpenCode worked in the folder of that window instead of the run's own copy.
+- Fixed: a crash or a full disk could leave half-written settings, chats or run records.
+- When Codex or OpenCode answers in a form that cannot be read, it is asked once more before the run fails.
+- A run's own copy of the files is removed once the run is in your folder, which saves disk space.
+
 ## 0.16.0
 - PlanForge is now called XForge, with a new logo. The update replaces the installed app and keeps your chats, settings
   and memory. The command line is still `planforge`.

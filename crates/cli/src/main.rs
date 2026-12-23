@@ -10,7 +10,7 @@ use planforge_core::{
     git, locate,
     memory::{self, Memory},
     opencode::OpenCode,
-    pipeline::{Finished, Pipeline},
+    pipeline::{Finished, Pipeline, Reply},
     publish::{self, Published},
     run, skills,
     stage::{Agent, Agents, Cli, Permission, Settings, Stage},
@@ -317,13 +317,19 @@ fn main() -> Result<()> {
             board.set_tasks(plan.tasks.len());
             let result = pipeline.execute_with(&goal, &plan, &|approval| {
                 if permission != Permission::Manual {
-                    return true;
+                    return Reply::Yes;
                 }
                 board.stop(true);
                 println!("\n{}", approval.diff);
                 let question =
                     format!("Commit task {} ({})?", approval.number, approval.task.title);
-                confirm(&question).unwrap_or(false)
+                if confirm(&question).unwrap_or(false) {
+                    return Reply::Yes;
+                }
+                match ask("What should be different? (Enter stops the run)") {
+                    Ok(wanted) if !wanted.is_empty() => Reply::Change(wanted),
+                    _ => Reply::No,
+                }
             });
             board.stop(result.is_ok());
             let outcome = result.and_then(|done| {
@@ -405,7 +411,7 @@ fn offer_publish(pipeline: &Pipeline, board: &Board, goal: &str, done: &Finished
     if !confirm("Prepare a pull request?")? {
         return Ok(());
     }
-    let draft = pipeline.draft(goal, done);
+    let draft = pipeline.draft(goal, &done.branch);
     board.stop(draft.is_ok());
     let draft = draft?;
     println!("{}\n\n{}\n", draft.title, draft.body);
@@ -415,6 +421,7 @@ fn offer_publish(pipeline: &Pipeline, board: &Board, goal: &str, done: &Finished
     }
     match publish::publish(&pipeline.repo, &branch, &draft)? {
         (_, Published::PullRequest(url)) => println!("Pull request: {url}"),
+        (_, Published::Updated(url)) => println!("Updated the open pull request: {url}"),
         (head, Published::PushedOnly(why)) => {
             println!("Pushed {head}, but could not open the pull request:\n{why}")
         }
@@ -545,9 +552,13 @@ fn print_usage(name: &str, used: Usage) {
 }
 
 fn confirm(question: &str) -> Result<bool> {
-    print!("{question} [y/N] ");
+    Ok(ask(&format!("{question} [y/N]"))?.eq_ignore_ascii_case("y"))
+}
+
+fn ask(question: &str) -> Result<String> {
+    print!("{question} ");
     io::stdout().flush()?;
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;
-    Ok(answer.trim().eq_ignore_ascii_case("y"))
+    Ok(answer.trim().to_owned())
 }

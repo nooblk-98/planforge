@@ -12,35 +12,26 @@ export type Session = {
   /** Earlier messages of this conversation and their answers. */
   history: Turn[];
   files: string[];
-  /** The branch of an earlier run of this conversation that is not in the folder yet. */
-  pending?: string;
   plan?: Plan;
   /** What running the project on request showed. */
   tried?: { passed: boolean; ran: boolean; report: string };
   approved?: boolean;
+  /** The branch this message's run works on, from when it starts. */
+  branch?: string;
+  /** The run ended early and can go on from its last finished task. */
+  resumable?: boolean;
+  /** What a run that ended early had changed, when its chat was opened again. */
+  diff?: string;
   result?: Result;
   /** The run before this message, which a question leaves there to undo or publish. */
   last?: Result;
   /** Why the approved run ended without a result. */
   failed?: string;
   draft?: Draft;
-  published?: { branch: string; url?: string; pushedOnly?: string };
+  published?: { branch: string; url?: string; updated?: boolean; pushedOnly?: string };
   /** The branch went to origin without a pull request. */
   pushed?: boolean;
 };
-
-/** Runs that wait for the user, because what they built did not pass its test. */
-const held = new Set<string>();
-
-/**
- * Marks a finished run that must not be added by itself: its test failed or could not run.
- * A small change is not tested, so on top of a held run it is held too.
- */
-export function withHeld(result: Result, pending?: string): Result {
-  const wait = result.tried ? !result.tried.passed : !!pending && held.has(pending);
-  if (wait) held.add(result.branch);
-  return { ...result, held: wait };
-}
 
 /** The run ended because the user pressed Stop. */
 export const isStop = (error: string) => error.includes("Stopped by you");

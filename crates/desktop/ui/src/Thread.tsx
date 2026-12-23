@@ -11,13 +11,14 @@ import {
   GitPullRequest,
   Lightbulb,
   Play,
+  RotateCw,
   ScanSearch,
   Sparkles,
   Wrench,
   X,
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { api, CLI_NAMES, type Approval, type PastRun, type Plan, type Stage, type Turn } from "./api";
+import { api, CLI_NAMES, type Approval, type PastRun, type Plan, type Stage, type StepAnswer, type Turn } from "./api";
 import { Markdown } from "./Markdown";
 import { isStop, type Session } from "./session";
 import { STAGES, TITLES, type Line, type Steps } from "./steps";
@@ -216,8 +217,21 @@ function Tested({ tried }: { tried: { passed: boolean; ran: boolean; report: str
 }
 
 /** Why a run ended early. It stays with its chat. */
-function Failure({ error }: { error: string }) {
-  if (isStop(error)) return <p className="m-0 text-sm text-muted-foreground">You stopped this run. Nothing was added to your folder.</p>;
+function Failure({ error, busy, onContinue }: { error: string; busy: boolean; onContinue?: () => void }) {
+  const go = onContinue && (
+    <Button size="sm" disabled={busy} onClick={onContinue}>
+      <RotateCw /> Continue
+    </Button>
+  );
+  if (isStop(error))
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+        <span className="min-w-60 flex-1">
+          You stopped this run. Nothing was added to your folder.{go && " It can go on from where it was."}
+        </span>
+        {go}
+      </div>
+    );
   return (
     <div className={cn(CARD, "border-error/40")}>
       <h3 className="m-0 mb-1 flex items-center gap-2 text-sm font-semibold">
@@ -226,6 +240,53 @@ function Failure({ error }: { error: string }) {
       <div className="text-sm break-words whitespace-pre-wrap text-muted-foreground">
         <Fold>{error}</Fold>
       </div>
+      {go && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {go}
+          <span className="text-xs text-muted-foreground">
+            Finished tasks are kept. After a usage limit, you can choose another agent first.
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A task the user is asked about: a yes, a stop, or what should be different. */
+function Ready({ approval, onAnswer, onChanges }: Pick<LiveProps, "onAnswer" | "onChanges"> & { approval: Approval }) {
+  const [wanted, setWanted] = useState<string | null>(null);
+  return (
+    <div className={cn(CARD, "border-warning/50")}>
+      <h3 className="m-0 mb-1 text-sm font-semibold">
+        Task {approval.task} is ready: {approval.title}
+      </h3>
+      <p className="mt-0 mb-3 text-sm text-muted-foreground">
+        It passed its checks. Approve to commit it, or say what should be different.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" onClick={() => onAnswer({ approve: true })}>
+          Approve
+        </Button>
+        <Button onClick={onChanges}>See changes</Button>
+        <Button onClick={() => setWanted(wanted === null ? "" : null)}>Ask for changes</Button>
+        <Button variant="ghost" onClick={() => onAnswer({ approve: false })}>
+          Stop run
+        </Button>
+      </div>
+      {wanted !== null && (
+        <form
+          className="mt-2 flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (wanted.trim()) onAnswer({ approve: false, change: wanted.trim() });
+          }}
+        >
+          <Input autoFocus value={wanted} placeholder="What should be different?" onChange={(e) => setWanted(e.target.value)} />
+          <Button type="submit" variant="primary" disabled={!wanted.trim()}>
+            Send
+          </Button>
+        </form>
+      )}
     </div>
   );
 }
@@ -299,7 +360,10 @@ function PlanCard({ plan, children }: { plan: Plan; children?: React.ReactNode }
 type LiveProps = {
   session: Session;
   feed: Line[];
+  /** Something is at work, here or in another chat. */
   busy: boolean;
+  /** It is this chat. */
+  working: boolean;
   /** Branches already merged into the folder from this window. */
   applied: string[];
   /** The branch the folder is on. */
@@ -317,21 +381,24 @@ type LiveProps = {
   onShowPanel: () => void;
   onRevise: (feedback: string) => void;
   approval: Approval | null;
-  onAnswer: (approve: boolean) => void;
+  onAnswer: (reply: StepAnswer) => void;
+  /** Carries on a run that ended early. */
+  onContinue: () => void;
 };
 
-export function Live({ session, feed, busy, applied, current, onApply, onCommit, onRun, onSession, onExecute, onAct, onChanges, onShowPanel, onRevise, approval, onAnswer }: LiveProps) {
+export function Live({ session, feed, busy, working, applied, current, onApply, onCommit, onRun, onSession, onExecute, onAct, onChanges, onShowPanel, onRevise, approval, onAnswer, onContinue }: LiveProps) {
   const { plan, result } = session;
+  const goOn = session.resumable ? onContinue : undefined;
   const [saved, setSaved] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
   if (!session.goal) return <History turns={session.history} />;
   if (plan && !plan.tasks.length) {
-    const branch = session.pending;
+    const branch = plan.pending;
     return (
       <>
         <History turns={session.history} />
         <Asked text={session.goal} files={session.files} />
-        <Feed lines={feed} busy={busy} />
+        <Feed lines={feed} busy={working} />
         {plan.answer && <Answer text={plan.answer} />}
         <Learned path={session.path} items={plan.requirements} onAct={onAct} />
         {plan.action === "apply" &&
@@ -365,7 +432,7 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
             Commit the changes in my folder
           </Button>
         )}
-        {session.failed && <Failure error={session.failed} />}
+        {session.failed && <Failure error={session.failed} busy={busy} />}
       </>
     );
   }
@@ -377,8 +444,8 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
       <History turns={session.history} />
       <Asked text={session.goal} files={session.files} />
       {/* In the order it happened: reading, then the plan, then the work on it. */}
-      <Feed lines={feed.slice(0, planned)} busy={busy && !plan} />
-      {!session.approved && session.failed && <Failure error={session.failed} />}
+      <Feed lines={feed.slice(0, planned)} busy={working && !plan} />
+      {!session.approved && session.failed && <Failure error={session.failed} busy={busy} />}
       {plan && (
         <PlanCard plan={plan}>
           {plan.direct && !session.approved && (
@@ -423,28 +490,10 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
       )}
       {plan && <Learned path={session.path} items={plan.requirements} onAct={onAct} />}
       {session.approved && (
-        <Feed lines={feed.slice(planned)} busy={busy && !result} waiting={!!approval} />
+        <Feed lines={feed.slice(planned)} busy={working && !result} waiting={!!approval} />
       )}
-      {session.approved && session.failed && <Failure error={session.failed} />}
-      {approval && (
-        <div className={cn(CARD, "border-warning/50")}>
-          <h3 className="m-0 mb-1 text-sm font-semibold">
-            Task {approval.task} is ready: {approval.title}
-          </h3>
-          <p className="mt-0 mb-3 text-sm text-muted-foreground">
-            It passed its checks. Approve to commit it, or stop the run and leave the changes uncommitted.
-          </p>
-          <div className="flex gap-2">
-            <Button variant="primary" onClick={() => onAnswer(true)}>
-              Approve
-            </Button>
-            <Button onClick={onChanges}>See changes</Button>
-            <Button variant="ghost" onClick={() => onAnswer(false)}>
-              Stop run
-            </Button>
-          </div>
-        </div>
-      )}
+      {session.approved && session.failed && <Failure error={session.failed} busy={busy} onContinue={goOn} />}
+      {approval && <Ready approval={approval} onAnswer={onAnswer} onChanges={onChanges} />}
       {result && (
         <>
           {result.tried && <Tested tried={result.tried} />}
@@ -467,6 +516,11 @@ export function Live({ session, feed, busy, applied, current, onApply, onCommit,
               </span>
             </span>
             <span className="flex gap-1.5">
+              {!applied.includes(result.branch) && result.tried && !result.tried.ran && (
+                <Button size="sm" disabled={busy} onClick={onContinue}>
+                  <RotateCw /> Test again
+                </Button>
+              )}
               {!applied.includes(result.branch) && (
                 <Button size="sm" disabled={busy} onClick={() => onApply(result.branch)}>
                   {result.held ? "Add it anyway" : "Add it"}
@@ -541,7 +595,7 @@ export function Publish({ session, result, busy, applied, current, plain, onSess
           disabled={busy || !ready || session.pushed || !!published}
           onClick={() =>
             void onAct(async () => {
-              await api.push();
+              await api.push(session.path);
               onSession({ ...session, pushed: true });
             })
           }
@@ -552,7 +606,7 @@ export function Publish({ session, result, busy, applied, current, plain, onSess
           disabled={busy || !ready || !!draft}
           onClick={() =>
             void onAct(async () => {
-              const next = await api.draft();
+              const next = await api.draft(session.path, result.branch);
               onSession({ ...session, draft: next });
             })
           }
@@ -606,7 +660,7 @@ export function Publish({ session, result, busy, applied, current, plain, onSess
               disabled={busy}
               onClick={() =>
                 void onAct(async () => {
-                  const sent = await api.publish(draft);
+                  const sent = await api.publish(session.path, draft);
                   onSession({ ...session, published: sent });
                 })
               }
@@ -621,7 +675,10 @@ export function Publish({ session, result, busy, applied, current, plain, onSess
       )}
       {published?.url && (
         <p className="my-2 flex items-center gap-1 text-sm">
-          <span className="min-w-0 break-all">Pull request: {published.url}</span>
+          <span className="min-w-0 break-all">
+            {published.updated ? "The open pull request has the new commits: " : "Pull request: "}
+            {published.url}
+          </span>
           <CopyButton text={published.url} title="Copy link" />
         </p>
       )}
@@ -631,7 +688,7 @@ export function Publish({ session, result, busy, applied, current, plain, onSess
       <p className="mt-3 mb-0 border-t pt-2 text-xs text-muted-foreground">
         {(["claude", "opencode", "codex"] as const)
           .filter((cli) => result.usage[cli].calls > 0)
-          .map((cli) => `${CLI_NAMES[cli]} ${result.usage[cli].calls} calls`)
+          .map((cli) => `${CLI_NAMES[cli]} ${result.usage[cli].calls} ${result.usage[cli].calls === 1 ? "call" : "calls"}`)
           .join(" · ")}
       </p>
     </div>
@@ -639,7 +696,7 @@ export function Publish({ session, result, busy, applied, current, plain, onSess
 }
 
 /** A run from before chats were kept, or one that failed. */
-export function Past({ run, onChanges }: { run: PastRun; onChanges?: () => void }) {
+export function Past({ run, busy, onChanges, onContinue }: { run: PastRun; busy: boolean; onChanges?: () => void; onContinue?: () => void }) {
   return (
     <>
       <div className="max-w-[80%] self-end rounded-2xl bg-message px-3.5 py-2 text-sm whitespace-pre-wrap">
@@ -650,6 +707,11 @@ export function Past({ run, onChanges }: { run: PastRun; onChanges?: () => void 
         <b className="font-medium">{run.outcome === "passed" ? "Passed" : "Failed"}</b>
         {run.seconds !== undefined && <span className="text-muted-foreground">in {clock(run.seconds * 1000)}</span>}
         <span className="flex-1" />
+        {onContinue && (
+          <Button size="sm" disabled={busy} onClick={onContinue}>
+            <RotateCw /> Continue
+          </Button>
+        )}
         {onChanges && (
           <Button size="sm" onClick={onChanges}>
             See changes

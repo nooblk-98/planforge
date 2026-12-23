@@ -2,6 +2,7 @@
 //! the user has checked out.
 use crate::{locate, memory, process};
 use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -78,7 +79,7 @@ fn reason(stderr: &str) -> String {
         .iter()
         .copied()
         .filter(|l| {
-            ["fatal:", "error:", "CONFLICT", "\t"]
+            ["fatal:", "error:", "CONFLICT", " ! [", "\t"]
                 .iter()
                 .any(|p| l.starts_with(p))
         })
@@ -234,7 +235,7 @@ pub enum Keep {
 }
 
 /// What it takes to take an applied run back out.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Undo {
     before: String,
     after: String,
@@ -333,9 +334,14 @@ fn drop_branch(repo: &Path, branch: &str) -> Result<()> {
     git(repo, &["branch", "-q", "-D", branch]).map(drop)
 }
 
+/// Whether nothing was committed since the run was added, on the branch it was added to.
+pub fn can_undo(repo: &Path, undo: &Undo) -> bool {
+    head(repo).is_ok_and(|head| head == undo.after)
+}
+
 /// Takes the last applied run back out, on the user's click. Their uncommitted edits stay.
 pub fn undo(repo: &Path, undo: &Undo) -> Result<()> {
-    if head(repo)? != undo.after {
+    if !can_undo(repo, undo) {
         bail!("there are newer commits, or another branch is checked out, so it cannot be undone");
     }
     git(repo, &["reset", "-q", "--keep", &undo.before])?;
@@ -343,6 +349,18 @@ pub fn undo(repo: &Path, undo: &Undo) -> Result<()> {
         fs::copy(copy, repo.join(file))?;
     }
     git(repo, &["branch", &undo.branch, &undo.tip]).map(drop)
+}
+
+/// Gives a run whose branch is back its own copy again, so the chat can build on it.
+pub fn restore_worktree(repo: &Path, path: &Path, branch: &str, base: &str) -> Result<()> {
+    if path.exists() {
+        // Adding the run took its copy off the branch.
+        return git(path, &["checkout", "-q", branch]).map(drop);
+    }
+    // Forgets a copy that was deleted by hand.
+    git(repo, &["worktree", "prune"])?;
+    git(repo, &["worktree", "add", &path.to_string_lossy(), branch])?;
+    git(path, &["update-ref", BASE, base]).map(drop)
 }
 
 /// `Some` names the files that clash, and then the folder is as it was.
@@ -548,6 +566,54 @@ pub fn diff_since(worktree: &Path, base: &str) -> Result<String> {
     )
 }
 
+/// How many commits the worktree has on top of `base`.
+pub fn commits_since(worktree: &Path, base: &str) -> Result<usize> {
+    let count = git(worktree, &["rev-list", "--count", &format!("{base}..HEAD")])?;
+    Ok(count.trim().parse()?)
+}
+
+/// Whether the checked-out branch has `commit`.
+pub fn has(repo: &Path, commit: &str) -> bool {
+    git(repo, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_ok()
+}
+
+pub fn has_branch(repo: &Path, branch: &str) -> bool {
+    let name = format!("refs/heads/{branch}");
+    git(repo, &["rev-parse", "-q", "--verify", &name]).is_ok()
+}
+
+/// The newest commit of `head` that origin's main branch had when it was last asked.
+pub fn unpublished_from(repo: &Path, head: &str) -> Option<String> {
+    let main = default_branch(repo).ok()??;
+    let base = git(
+        repo,
+        &["merge-base", &format!("refs/remotes/origin/{main}"), head],
+    );
+    base.ok().map(|id| id.trim().to_owned())
+}
+
+pub fn diff_between(repo: &Path, base: &str, head: &str) -> Result<String> {
+    git(
+        repo,
+        &["diff", "--no-ext-diff", "--no-color", base, head, "--"],
+    )
+}
+
+/// The first line of each commit from `base` to `head`, the newest 100, oldest first.
+pub fn subjects(repo: &Path, base: &str, head: &str) -> Result<String> {
+    git(
+        repo,
+        &[
+            "log",
+            "--no-merges",
+            "--reverse",
+            "-100",
+            "--format=- %s",
+            &format!("{base}..{head}"),
+        ],
+    )
+}
+
 /// An earlier run, read back from its commits.
 pub struct Earlier {
     pub diff: String,
@@ -569,16 +635,9 @@ pub fn earlier(repo: &Path, branch: &str, base: Option<&str>, tip: Option<&str>)
     let kept = own.is_some();
     // A commit nothing refers to any more can be cleaned up by git, so either may be gone.
     let (base, tip) = (base.and_then(commit), own.or_else(|| tip.and_then(commit)));
-    let ahead = |tip: &String| git(repo, &["rev-list", "--count", &format!("HEAD..{tip}")]);
-    let added = tip
-        .as_ref()
-        .is_some_and(|tip| ahead(tip).is_ok_and(|n| n.trim() == "0"));
+    let added = tip.as_ref().is_some_and(|tip| has(repo, tip));
     let diff = match (&base, &tip) {
-        (Some(base), Some(tip)) => git(
-            repo,
-            &["diff", "--no-ext-diff", "--no-color", base, tip, "--"],
-        )
-        .unwrap_or_default(),
+        (Some(base), Some(tip)) => diff_between(repo, base, tip).unwrap_or_default(),
         _ => String::new(),
     };
     Earlier { diff, added, kept }
@@ -604,5 +663,15 @@ pub fn add_origin(repo: &Path, url: &str) -> Result<()> {
 /// Pushes one branch under the same name. Never forced.
 pub fn push(repo: &Path, branch: &str) -> Result<()> {
     let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
-    git(repo, &["push", "origin", &refspec]).map(drop)
+    let Err(error) = git(repo, &["push", "origin", &refspec]) else {
+        return Ok(());
+    };
+    let message = error.to_string();
+    if message.contains("(fetch first)") || message.contains("(non-fast-forward)") {
+        bail!(
+            "Not pushed: {branch} on origin has commits this folder does not have. Bring them in with \
+             `git pull`, then push again."
+        );
+    }
+    Err(error)
 }
