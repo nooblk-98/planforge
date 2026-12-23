@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 - PlanForge is now called XForge, with a new logo. The update replaces the installed app and keeps your chats, settings
   and memory. The command line is still `planforge`.
 - A calmer look: finished activity folds to one line, only chats that need a look are marked, menus and dialogs open
